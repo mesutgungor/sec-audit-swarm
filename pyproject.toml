@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sec-audit-swarm"
+version = "0.2.0"
+description = "Offline multi-agent defensive source-code security audit swarm, SAST/IaC/SCA/AI-MCP orchestrator, coverage ledger, PR diff-anchored reviewer, and MCP server."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Mesut Güngör", email = "clietech@gmail.com" },
+]
+keywords = [
+  "security",
+  "sast",
+  "appsec",
+  "devsecops",
+  "code-audit",
+  "mcp",
+  "sarif",
+  "sbom",
+  "ai-security",
+  "antigravity-plugin",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.scripts]
+sec-audit-swarm = "sec_audit.cli:main"
+sec-audit = "sec_audit.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/mesutgungor/sec-audit-swarm"
+Repository = "https://github.com/mesutgungor/sec-audit-swarm"
+Issues = "https://github.com/mesutgungor/sec-audit-swarm/issues"
+
+[tool.setuptools.packages.find]
+include = ["sec_audit*"]
+
+[tool.setuptools.package-data]
+sec_audit = [
+  "rules/*.yml",
+  "rules/*.yaml",
+  "rules/**/*.yml",
+  "rules/**/*.yaml",
+]

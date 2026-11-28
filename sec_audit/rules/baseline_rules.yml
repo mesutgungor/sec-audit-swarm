@@ -1,0 +1,464 @@
+rules:
+  # ===========================================================================
+  # Python
+  # ===========================================================================
+  - id: baseline-py-sql-fstring
+    pattern-either:
+      - pattern: $CONN.execute(f"...", ...)
+      - pattern: $CONN.execute("..." % $X, ...)
+      - pattern: $CONN.execute("...".format(...), ...)
+    message: "Dynamic SQL query constructed via string formatting instead of bound parameters."
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: injection
+      cwe: "CWE-89"
+      owasp: "A03:2021-Injection"
+      remediation: "Use parameterized queries with placeholders and bound parameter tuples."
+
+  - id: baseline-py-subprocess-shell
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: os.system(...)
+    message: "OS command execution via shell increases command-injection risk."
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: command-execution
+      cwe: "CWE-78"
+      owasp: "A03:2021-Injection"
+      remediation: "Invoke subprocess with an explicit argument list, shell=False, and strict input allowlisting."
+
+  - id: baseline-py-weak-hash
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: hashlib.sha1(...)
+    message: "Weak cryptographic hash (MD5/SHA1) detected."
+    severity: WARNING
+    languages: [python]
+    metadata:
+      category: cryptography
+      cwe: "CWE-328"
+      owasp: "A02:2021-Cryptographic-Failures"
+      remediation: "Use Argon2id, scrypt, or bcrypt for password hashing and SHA-256+ for integrity checks."
+
+  - id: baseline-py-insecure-random
+    pattern-either:
+      - pattern: random.randint(...)
+      - pattern: random.choice(...)
+      - pattern: random.random()
+    message: "Non-cryptographic PRNG used; verify this is not generating tokens, keys, or secrets."
+    severity: WARNING
+    languages: [python]
+    metadata:
+      category: cryptography
+      cwe: "CWE-338"
+      owasp: "A02:2021-Cryptographic-Failures"
+      remediation: "Use Python's secrets module (e.g., secrets.token_urlsafe(32)) for security-sensitive values."
+
+  - id: baseline-py-unsafe-deserialization
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: yaml.load($X)
+    message: "Potentially unsafe deserialization primitive detected."
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: deserialization
+      cwe: "CWE-502"
+      owasp: "A08:2021-Software-and-Data-Integrity-Failures"
+      remediation: "Use safe data formats (json.loads, yaml.safe_load) for untrusted inputs."
+
+  - id: baseline-py-send-file-unvalidated
+    patterns:
+      - pattern: send_file($PATH, ...)
+      - pattern-not: send_from_directory(...)
+    message: "Direct send_file() call; verify path canonicalization and directory containment."
+    severity: WARNING
+    languages: [python]
+    metadata:
+      category: path-traversal
+      cwe: "CWE-22"
+      owasp: "A01:2021-Broken-Access-Control"
+      remediation: "Use send_from_directory() with a validated filename or enforce Path.resolve().is_relative_to(base_dir)."
+
+  - id: baseline-py-flask-debug
+    pattern: $APP.run(..., debug=True, ...)
+    message: "Flask application configured with debug=True."
+    severity: WARNING
+    languages: [python]
+    metadata:
+      category: misconfiguration
+      cwe: "CWE-489"
+      owasp: "A05:2021-Security-Misconfiguration"
+      remediation: "Disable debug mode by default and deploy behind a production WSGI/ASGI server."
+
+  # ===========================================================================
+  # JavaScript / TypeScript
+  # ===========================================================================
+  - id: baseline-js-eval-exec
+    pattern-either:
+      - pattern: eval($X)
+      - pattern: new Function(...)
+      - pattern: child_process.exec($CMD, ...)
+      - pattern: child_process.execSync($CMD, ...)
+    message: "Dynamic code or shell command execution in JavaScript/TypeScript."
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata:
+      category: command-execution
+      cwe: "CWE-78"
+      owasp: "A03:2021-Injection"
+      remediation: "Avoid eval/new Function and use execFile/spawn with explicit argument arrays and no shell."
+
+  - id: baseline-js-innerhtml
+    pattern-either:
+      - pattern: $EL.innerHTML = $X
+      - pattern: "<$TAG dangerouslySetInnerHTML={{ __html: $X }} />"
+    message: "Direct HTML injection sink detected; verify strict sanitization."
+    severity: WARNING
+    languages: [javascript, typescript]
+    metadata:
+      category: xss
+      cwe: "CWE-79"
+      owasp: "A03:2021-Injection"
+      remediation: "Prefer safe text bindings (textContent) or sanitize HTML with a strict allowlist sanitizer (e.g., DOMPurify)."
+
+  - id: baseline-js-sql-template
+    pattern-either:
+      - pattern: $DB.query(`...${$VAR}...`, ...)
+      - pattern: $DB.execute(`...${$VAR}...`, ...)
+    message: "Template literal interpolation passed directly to SQL query method."
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata:
+      category: injection
+      cwe: "CWE-89"
+      owasp: "A03:2021-Injection"
+      remediation: "Use parameterized placeholders ($1, ?) and pass variables in a separate parameter array."
+
+  - id: baseline-js-tls-reject-unauthorized
+    pattern: "rejectUnauthorized: false"
+    message: "TLS certificate verification disabled (rejectUnauthorized: false)."
+    severity: ERROR
+    languages: [javascript, typescript]
+    metadata:
+      category: cryptography
+      cwe: "CWE-295"
+      owasp: "A02:2021-Cryptographic-Failures"
+      remediation: "Remove rejectUnauthorized: false and configure proper CA certificates."
+
+  # ===========================================================================
+  # Go
+  # ===========================================================================
+  - id: baseline-go-exec-shell
+    pattern-either:
+      - pattern: exec.Command("sh", "-c", ...)
+      - pattern: exec.Command("/bin/sh", "-c", ...)
+      - pattern: exec.Command("bash", "-c", ...)
+    message: "Shell invocation via exec.Command increases command-injection risk."
+    severity: ERROR
+    languages: [go]
+    metadata:
+      category: command-execution
+      cwe: "CWE-78"
+      owasp: "A03:2021-Injection"
+      remediation: "Invoke binaries directly with exec.Command(binary, arg1, arg2) and validate arguments."
+
+  - id: baseline-go-tls-insecure
+    pattern: "InsecureSkipVerify: true"
+    message: "TLS certificate verification disabled (InsecureSkipVerify: true)."
+    severity: ERROR
+    languages: [go]
+    metadata:
+      category: cryptography
+      cwe: "CWE-295"
+      owasp: "A02:2021-Cryptographic-Failures"
+      remediation: "Remove InsecureSkipVerify: true and configure proper CA certificate validation."
+
+  - id: baseline-go-sql-sprintf
+    pattern-either:
+      - pattern: $DB.Query(fmt.Sprintf(...), ...)
+      - pattern: $DB.Exec(fmt.Sprintf(...), ...)
+      - pattern: $DB.QueryRow(fmt.Sprintf(...), ...)
+    message: "SQL statement constructed with fmt.Sprintf instead of bound placeholders."
+    severity: ERROR
+    languages: [go]
+    metadata:
+      category: injection
+      cwe: "CWE-89"
+      owasp: "A03:2021-Injection"
+      remediation: "Use parameterized queries ($1 or ?) with database/sql argument binding."
+
+  # ===========================================================================
+  # Java & Kotlin
+  # ===========================================================================
+  - id: baseline-java-runtime-exec
+    pattern-either:
+      - pattern: Runtime.getRuntime().exec($CMD, ...)
+      - pattern: new ProcessBuilder("sh", "-c", ...)
+      - pattern: new ProcessBuilder("/bin/sh", "-c", ...)
+    message: "OS command execution via Runtime.exec or shell ProcessBuilder."
+    severity: ERROR
+    languages: [java]
+    metadata:
+      category: command-execution
+      cwe: "CWE-78"
+      owasp: "A03:2021-Injection"
+      remediation: "Use ProcessBuilder with an explicit command array without a shell and strictly validate arguments."
+
+  - id: baseline-java-sql-concat
+    pattern-either:
+      - pattern: $STMT.executeQuery($A + $B)
+      - pattern: $STMT.executeUpdate($A + $B)
+      - pattern: $STMT.execute($A + $B)
+    message: "Dynamic SQL concatenation passed to JDBC Statement execution."
+    severity: ERROR
+    languages: [java]
+    metadata:
+      category: injection
+      cwe: "CWE-89"
+      owasp: "A03:2021-Injection"
+      remediation: "Use PreparedStatement with bound '?' parameters instead of string concatenation."
+
+  - id: baseline-java-object-input-stream
+    pattern: new ObjectInputStream(...)
+    message: "Java native ObjectInputStream deserialization detected."
+    severity: ERROR
+    languages: [java]
+    metadata:
+      category: deserialization
+      cwe: "CWE-502"
+      owasp: "A08:2021-Software-and-Data-Integrity-Failures"
+      remediation: "Avoid Java native deserialization on untrusted data; use JSON/Protobuf or enforce a strict ObjectInputFilter allowlist."
+
+  - id: baseline-java-weak-hash
+    pattern-either:
+      - pattern: MessageDigest.getInstance("MD5")
+      - pattern: MessageDigest.getInstance("SHA-1")
+      - pattern: MessageDigest.getInstance("SHA1")
+    message: "Weak MessageDigest algorithm (MD5/SHA-1) detected."
+    severity: WARNING
+    languages: [java]
+    metadata:
+      category: cryptography
+      cwe: "CWE-328"
+      owasp: "A02:2021-Cryptographic-Failures"
+      remediation: "Use SHA-256/SHA-384 for digests and Argon2id/bcrypt/PBKDF2WithHmacSHA256 for passwords."
+
+  - id: baseline-kotlin-runtime-exec
+    pattern: Runtime.getRuntime().exec($CMD)
+    message: "OS command execution via Runtime.getRuntime().exec in Kotlin."
+    severity: ERROR
+    languages: [kotlin]
+    metadata:
+      category: command-execution
+      cwe: "CWE-78"
+      owasp: "A03:2021-Injection"
+      remediation: "Use ProcessBuilder with explicit argument arrays and strict input allowlisting."
+
+  # ===========================================================================
+  # C / C++
+  # ===========================================================================
+  - id: baseline-c-unsafe-string-funcs
+    pattern-either:
+      - pattern: gets(...)
+      - pattern: strcpy(...)
+      - pattern: strcat(...)
+      - pattern: sprintf(...)
+    message: "Unbounded C string function risks buffer overflow."
+    severity: ERROR
+    languages: [c, cpp]
+    metadata:
+      category: memory-safety
+      cwe: "CWE-120"
+      owasp: "A06:2021-Vulnerable-and-Outdated-Components"
+      remediation: "Replace with bounds-checked equivalents (fgets, snprintf, strlcpy/memcpy with validated sizes, or std::string)."
+
+  - id: baseline-c-system-popen
+    pattern-either:
+      - pattern: system(...)
+      - pattern: popen(...)
+    message: "Shell command invocation via system()/popen() in C/C++."
+    severity: ERROR
+    languages: [c, cpp]
+    metadata:
+      category: command-execution
+      cwe: "CWE-78"
+      owasp: "A03:2021-Injection"
+      remediation: "Use execve/posix_spawn with explicit argv arrays and validated parameters instead of invoking a shell."
+
+  # ===========================================================================
+  # C# (.NET)
+  # ===========================================================================
+  - id: baseline-csharp-binary-formatter
+    pattern: new BinaryFormatter(...)
+    message: "Insecure .NET BinaryFormatter deserialization detected."
+    severity: ERROR
+    languages: [csharp]
+    metadata:
+      category: deserialization
+      cwe: "CWE-502"
+      owasp: "A08:2021-Software-and-Data-Integrity-Failures"
+      remediation: "Replace BinaryFormatter with System.Text.Json or another safe, type-restricted serializer."
+
+  - id: baseline-csharp-sql-concat
+    pattern-either:
+      - pattern: new SqlCommand($A + $B, ...)
+      - pattern: new SqlCommand($"...", ...)
+    message: "Dynamic SQL string construction passed to SqlCommand."
+    severity: ERROR
+    languages: [csharp]
+    metadata:
+      category: injection
+      cwe: "CWE-89"
+      owasp: "A03:2021-Injection"
+      remediation: "Use parameterized SqlCommand.Parameters.Add(...) or parameterized EF Core queries."
+
+  # ===========================================================================
+  # PHP
+  # ===========================================================================
+  - id: baseline-php-command-exec
+    pattern-either:
+      - pattern: shell_exec(...)
+      - pattern: exec(...)
+      - pattern: passthru(...)
+      - pattern: system(...)
+      - pattern: eval(...)
+    message: "Dynamic code or OS command execution sink in PHP."
+    severity: ERROR
+    languages: [php]
+    metadata:
+      category: command-execution
+      cwe: "CWE-78"
+      owasp: "A03:2021-Injection"
+      remediation: "Eliminate eval/shell sinks or pass strictly allowlisted arguments with escapeshellarg()."
+
+  - id: baseline-php-unserialize
+    pattern: unserialize($X)
+    message: "PHP unserialize() without allowed_classes restriction risks object injection."
+    severity: ERROR
+    languages: [php]
+    metadata:
+      category: deserialization
+      cwe: "CWE-502"
+      owasp: "A08:2021-Software-and-Data-Integrity-Failures"
+      remediation: "Use json_decode() for untrusted data, or pass ['allowed_classes' => false] to unserialize()."
+
+  # ===========================================================================
+  # Ruby
+  # ===========================================================================
+  - id: baseline-ruby-eval-yaml
+    pattern-either:
+      - pattern: eval($X)
+      - pattern: Marshal.load($X)
+      - pattern: YAML.load($X)
+    message: "Unsafe dynamic evaluation or deserialization in Ruby."
+    severity: ERROR
+    languages: [ruby]
+    metadata:
+      category: deserialization
+      cwe: "CWE-502"
+      owasp: "A08:2021-Software-and-Data-Integrity-Failures"
+      remediation: "Use JSON.parse or YAML.safe_load instead of eval/Marshal.load/YAML.load on untrusted input."
+
+  - id: baseline-ruby-html-safe
+    pattern-either:
+      - pattern: $X.html_safe
+      - pattern: raw($X)
+    message: "Bypassing Ruby/Rails HTML autoescaping via html_safe/raw."
+    severity: WARNING
+    languages: [ruby]
+    metadata:
+      category: xss
+      cwe: "CWE-79"
+      owasp: "A03:2021-Injection"
+      remediation: "Avoid marking dynamic strings html_safe; sanitize explicitly with Rails sanitize()."
+
+  # ===========================================================================
+  # Rust
+  # ===========================================================================
+  - id: baseline-rust-command-shell
+    pattern-either:
+      - pattern: Command::new("sh").arg("-c")
+      - pattern: Command::new("/bin/sh").arg("-c")
+      - pattern: Command::new("bash").arg("-c")
+    message: "Rust std::process::Command invokes a shell interpreter."
+    severity: ERROR
+    languages: [rust]
+    metadata:
+      category: command-execution
+      cwe: "CWE-78"
+      owasp: "A03:2021-Injection"
+      remediation: "Invoke the target executable directly with Command::new(bin).args([...]) and validate inputs."
+
+  - id: baseline-rust-tls-danger
+    pattern: $B.danger_accept_invalid_certs(true)
+    message: "TLS certificate verification disabled in Rust HTTP client."
+    severity: ERROR
+    languages: [rust]
+    metadata:
+      category: cryptography
+      cwe: "CWE-295"
+      owasp: "A02:2021-Cryptographic-Failures"
+      remediation: "Remove danger_accept_invalid_certs(true) and configure trusted root CAs."
+
+  # ===========================================================================
+  # Swift
+  # ===========================================================================
+  - id: baseline-swift-http-ats-arbitrary-loads
+    pattern: "NSAllowsArbitraryLoads"
+    message: "App Transport Security NSAllowsArbitraryLoads referenced; verify cleartext HTTP is not enabled globally."
+    severity: WARNING
+    languages: [swift]
+    metadata:
+      category: cryptography
+      cwe: "CWE-319"
+      owasp: "A02:2021-Cryptographic-Failures"
+      remediation: "Keep App Transport Security enabled and enforce HTTPS/TLS for network endpoints."
+
+  # ===========================================================================
+  # Bash / Shell
+  # ===========================================================================
+  - id: baseline-bash-curl-pipe-sh
+    pattern-either:
+      - pattern: curl ... | sh
+      - pattern: curl ... | bash
+      - pattern: wget ... | sh
+      - pattern: wget ... | bash
+    message: "Remote script piped directly to shell without integrity verification."
+    severity: ERROR
+    languages: [bash]
+    metadata:
+      category: supply-chain
+      cwe: "CWE-494"
+      owasp: "A08:2021-Software-and-Data-Integrity-Failures"
+      remediation: "Download to a file, verify its pinned SHA-256 checksum or signature, and then execute."
+
+  # ===========================================================================
+  # Container & Compose
+  # ===========================================================================
+  - id: baseline-docker-root-user
+    pattern: USER root
+    message: "Container explicitly switches to root user."
+    severity: WARNING
+    languages: [dockerfile]
+    metadata:
+      category: container-hardening
+      cwe: "CWE-250"
+      owasp: "A05:2021-Security-Misconfiguration"
+      remediation: "Create and switch to a dedicated non-root user prior to CMD/ENTRYPOINT."
+
+  - id: baseline-compose-privileged
+    pattern: "privileged: true"
+    message: "Container configured to run in privileged mode."
+    severity: ERROR
+    languages: [yaml]
+    metadata:
+      category: container-hardening
+      cwe: "CWE-250"
+      owasp: "A05:2021-Security-Misconfiguration"
+      remediation: "Remove privileged: true and enforce cap_drop: [ALL], read_only: true, and no-new-privileges:true."

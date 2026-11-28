@@ -1,0 +1,9 @@
+# Educational Docker Compose fixture with intentional hardening gaps for static audit testing.
+services:
+  web:
+    build: .
+    ports:
+      - "0.0.0.0:5000:5000"
+    privileged: true
+    environment:
+      DB_PASSWORD: plaintext-compose-password

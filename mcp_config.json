@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sec-audit-swarm": {
+      "command": "python3",
+      "args": ["-m", "sec_audit", "mcp-server"]
+    }
+  }
+}

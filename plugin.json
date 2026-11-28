@@ -1,0 +1,18 @@
+{
+  "name": "sec-audit-swarm",
+  "displayName": "Sec Audit Swarm",
+  "version": "0.2.0",
+  "description": "Offline multi-agent defensive source-code security auditor with 10+ SAST/IaC/SCA/AI-MCP scanners, coverage ledgers, adversarial 3-state verification, diff-anchored PR reviews, closed-loop worktree patch verification, and a stdio MCP server.",
+  "author": {
+    "name": "Mesut Güngör",
+    "url": "https://github.com/mesutgungor"
+  },
+  "homepage": "https://github.com/mesutgungor/sec-audit-swarm",
+  "repository": "https://github.com/mesutgungor/sec-audit-swarm",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Run a defensive security audit swarm on this repository and export SARIF and Markdown reports",
+    "Check which security scanners, Semgrep rules, and repo policies apply to a specific file",
+    "Generate diff-anchored GitHub and GitLab PR security review comments against main"
+  ]
+}

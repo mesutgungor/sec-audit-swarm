@@ -1,0 +1,26 @@
+# Local audit state, SQLite blackboards, reports & temporary test venvs
+audit_state/
+*.db
+*.db-wal
+*.db-shm
+audit_log.jsonl
+
+# Local scratch/research notes
+auto_ai_pentest_swarm_research.md
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS / Editor files
+.DS_Store
+.idea/
+.vscode/
