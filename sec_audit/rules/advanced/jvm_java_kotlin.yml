@@ -1,0 +1,197 @@
+rules:
+  # =========================================================================
+  # Java & Kotlin Backend Security Rules (OWASP Top 10 / ASVS)
+  # =========================================================================
+  - id: adv-jvm-cipher-aes-ecb-default
+    languages: [java, kotlin]
+    severity: ERROR
+    message: >-
+      `Cipher.getInstance("AES")` defaults to insecure ECB mode in JCA, and explicit `"AES/ECB/*"`
+      or `"DES*"` leaks plaintext block patterns (CWE-327). Use `"AES/GCM/NoPadding"`.
+    metadata:
+      cwe: "CWE-327"
+      owasp: "A02:2021-Cryptographic-Failures"
+      category: jvm-crypto
+      confidence: HIGH
+    pattern-either:
+      - pattern: Cipher.getInstance("AES")
+      - pattern: Cipher.getInstance("AES/ECB/PKCS5Padding")
+      - pattern: Cipher.getInstance("AES/ECB/NoPadding")
+      - pattern: Cipher.getInstance("DES")
+      - pattern: Cipher.getInstance("DES/ECB/PKCS5Padding")
+      - pattern: Cipher.getInstance("DESede")
+
+  - id: adv-java-xxe-documentbuilder
+    languages: [java]
+    severity: ERROR
+    message: >-
+      Java XML parser (`DocumentBuilderFactory` / `SAXParserFactory`) created without disabling
+      DOCTYPE / external entities (CWE-611 XXE). Set
+      `http://apache.org/xml/features/disallow-doctype-decl` to `true`.
+    metadata:
+      cwe: "CWE-611"
+      owasp: "A05:2021-Security-Misconfiguration"
+      category: jvm-xxe
+      confidence: MEDIUM
+    pattern-either:
+      - patterns:
+          - pattern: DocumentBuilderFactory.newInstance()
+          - pattern-not-inside: |
+              {
+                ...
+                $DBF.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                ...
+              }
+      - patterns:
+          - pattern: SAXParserFactory.newInstance()
+          - pattern-not-inside: |
+              {
+                ...
+                $SPF.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                ...
+              }
+
+  - id: adv-kotlin-xxe-documentbuilder
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      Kotlin XML parser (`DocumentBuilderFactory` / `SAXParserFactory`) created without disabling
+      DOCTYPE / external entities (CWE-611 XXE).
+    metadata:
+      cwe: "CWE-611"
+      owasp: "A05:2021-Security-Misconfiguration"
+      category: jvm-xxe
+      confidence: MEDIUM
+    pattern-either:
+      - patterns:
+          - pattern: DocumentBuilderFactory.newInstance()
+          - pattern-not-inside: |
+              {
+                ...
+                $DBF.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                ...
+              }
+      - patterns:
+          - pattern: SAXParserFactory.newInstance()
+          - pattern-not-inside: |
+              {
+                ...
+                $SPF.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                ...
+              }
+
+  - id: adv-jvm-trust-all-hostname-verifier
+    languages: [java, kotlin]
+    severity: ERROR
+    message: >-
+      TLS hostname verification disabled (`ALLOW_ALL_HOSTNAME_VERIFIER` or `NoopHostnameVerifier`)
+      exposes HTTPS connections to MITM attacks (CWE-295).
+    metadata:
+      cwe: "CWE-295"
+      owasp: "A02:2021-Cryptographic-Failures"
+      category: jvm-tls
+      confidence: HIGH
+    pattern-either:
+      - pattern: SSLSocketFactory.ALLOW_ALL_HOSTNAME_VERIFIER
+      - pattern: NoopHostnameVerifier.INSTANCE
+
+  - id: adv-jvm-spring-spel-injection
+    languages: [java, kotlin]
+    severity: ERROR
+    message: >-
+      Dynamic SpEL expression evaluated via `SpelExpressionParser.parseExpression(...)` with
+      non-literal input (CWE-917 / CWE-94 RCE). Use `SimpleEvaluationContext` or avoid dynamic SpEL.
+    metadata:
+      cwe: "CWE-917"
+      owasp: "A03:2021-Injection"
+      category: jvm-injection
+      confidence: HIGH
+    patterns:
+      - pattern: $PARSER.parseExpression($EXPR)
+      - pattern-not: $PARSER.parseExpression("...")
+
+  - id: adv-jvm-spring-csrf-disabled
+    languages: [java, kotlin]
+    severity: WARNING
+    message: >-
+      Spring Security CSRF protection is explicitly disabled (`csrf().disable()`) (CWE-352).
+      Confirm this API is strictly stateless token-authenticated and never uses session cookies.
+    metadata:
+      cwe: "CWE-352"
+      owasp: "A01:2021-Broken-Access-Control"
+      category: jvm-csrf
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: $HTTP.csrf().disable()
+      - pattern: $CSRF.disable()
+
+  - id: adv-java-zip-slip-entry
+    languages: [java]
+    severity: ERROR
+    message: >-
+      `ZipEntry.getName()` combined into `new File(...)` without verifying `getCanonicalPath().startsWith(...)`
+      is vulnerable to Zip Slip arbitrary file overwrite (CWE-22).
+    metadata:
+      cwe: "CWE-22"
+      owasp: "A01:2021-Broken-Access-Control"
+      category: jvm-path-traversal
+      confidence: HIGH
+    patterns:
+      - pattern: new File($DIR, $ENTRY.getName())
+      - pattern-not-inside: |
+          {
+            ...
+            $F.getCanonicalPath().startsWith(...);
+            ...
+          }
+
+  - id: adv-kotlin-zip-slip-entry
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      `ZipEntry.name` combined into `File(...)` without canonical path containment verification
+      is vulnerable to Zip Slip arbitrary file overwrite (CWE-22).
+    metadata:
+      cwe: "CWE-22"
+      owasp: "A01:2021-Broken-Access-Control"
+      category: jvm-path-traversal
+      confidence: HIGH
+    patterns:
+      - pattern: File($DIR, $ENTRY.name)
+      - pattern-not-inside: |
+          {
+            ...
+            $F.canonicalPath.startsWith(...)
+            ...
+          }
+
+  - id: adv-java-insecure-random-token
+    languages: [java]
+    severity: WARNING
+    message: >-
+      `java.util.Random` is predictable and unsafe for security tokens, nonces, or session IDs
+      (CWE-338). Use `java.security.SecureRandom`.
+    metadata:
+      cwe: "CWE-338"
+      owasp: "A02:2021-Cryptographic-Failures"
+      category: jvm-crypto
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: new java.util.Random(...)
+      - pattern: new Random(...)
+
+  - id: adv-kotlin-sql-interpolation
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      Kotlin string concatenation passed into SQL execution (`executeQuery` / `executeUpdate` /
+      `prepareStatement`) (CWE-89 SQL Injection). Use bound `?` parameters.
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021-Injection"
+      category: jvm-sqli
+      confidence: HIGH
+    pattern-either:
+      - pattern: $STMT.executeQuery($A + $B)
+      - pattern: $STMT.executeUpdate($A + $B)
+      - pattern: $CONN.prepareStatement($A + $B)

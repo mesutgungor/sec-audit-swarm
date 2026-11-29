@@ -1,0 +1,186 @@
+rules:
+  - id: adv-gha-pull-request-target-checkout
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      GitHub Actions `pull_request_target` workflow checks out untrusted PR head ref/SHA
+      (`github.event.pull_request.head.*`), enabling repository write-token & secret theft (CWE-829).
+    metadata:
+      cwe: "CWE-829"
+      owasp: "A08:2021-Software-and-Data-Integrity-Failures"
+      category: cicd
+      confidence: HIGH
+    patterns:
+      - pattern-inside: |
+          on:
+            ...
+            pull_request_target: ...
+          ...
+          jobs:
+            ...
+      - pattern: |
+          uses: $ACTION
+          with:
+            ...
+            ref: $REF
+      - metavariable-regex:
+          metavariable: $ACTION
+          regex: ^actions/checkout@.*$
+      - metavariable-regex:
+          metavariable: $REF
+          regex: ^.*github\.event\.pull_request\.head\.(?:sha|ref).*$
+
+  - id: adv-gha-script-injection-run
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Untrusted GitHub event expression `${{ github.event.* }}` interpolated directly inside
+      a `run:` shell block (CWE-78). Pass untrusted values through an `env:` variable instead.
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021-Injection"
+      category: cicd
+      confidence: HIGH
+    patterns:
+      - pattern: "run: $CMD"
+      - metavariable-regex:
+          metavariable: $CMD
+          regex: (?s).*\$\{\{\s*github\.event\.(?:issue\.title|issue\.body|comment\.body|pull_request\.title|pull_request\.body|pull_request\.head\.ref|pull_request\.head\.label|head_commit\.message|discussion\.title|discussion\.body)\s*\}\}.*
+
+  - id: adv-gha-write-all-permissions
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      GitHub Actions workflow grants `permissions: write-all` (CWE-269). Declare minimal
+      least-privilege `GITHUB_TOKEN` scopes (`contents: read`, etc.).
+    metadata:
+      cwe: "CWE-269"
+      owasp: "A05:2021-Security-Misconfiguration"
+      category: cicd
+      confidence: HIGH
+    pattern: "permissions: write-all"
+
+  - id: adv-gha-unpinned-action-branch
+    languages: [yaml]
+    severity: WARNING
+    message: >-
+      GitHub Action `$ACTION` is pinned to a mutable branch (`@main`/`@master`) instead of an
+      immutable 40-character commit SHA (CWE-829 supply-chain risk).
+    metadata:
+      cwe: "CWE-829"
+      owasp: "A08:2021-Software-and-Data-Integrity-Failures"
+      category: cicd-supply-chain
+      confidence: HIGH
+    patterns:
+      - pattern: "uses: $ACTION"
+      - metavariable-regex:
+          metavariable: $ACTION
+          regex: ^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@(?:main|master)$
+
+  - id: adv-k8s-privileged-or-host-ns
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Kubernetes workload enables privileged execution or host namespace sharing
+      (`privileged`, `hostPID`, `hostNetwork`, `hostIPC`, `allowPrivilegeEscalation`) (CWE-250).
+    metadata:
+      cwe: "CWE-250"
+      owasp: "A05:2021-Security-Misconfiguration"
+      category: kubernetes-iac
+      confidence: HIGH
+    pattern-either:
+      - pattern: "privileged: true"
+      - pattern: "hostPID: true"
+      - pattern: "hostNetwork: true"
+      - pattern: "hostIPC: true"
+      - pattern: "allowPrivilegeEscalation: true"
+
+  - id: adv-k8s-rbac-wildcard-escalation
+    languages: [yaml]
+    severity: ERROR
+    message: >-
+      Kubernetes Role/ClusterRole grants wildcard permissions (`*`) or privilege-escalation
+      verbs (`impersonate`, `bind`, `escalate`) (CWE-269). Restrict RBAC to exact resources/verbs.
+    metadata:
+      cwe: "CWE-269"
+      owasp: "A01:2021-Broken-Access-Control"
+      category: kubernetes-rbac
+      confidence: HIGH
+    patterns:
+      - pattern-inside: |
+          kind: $KIND
+          ...
+          rules:
+            ...
+      - metavariable-regex:
+          metavariable: $KIND
+          regex: ^(?:ClusterRole|Role)$
+      - pattern-either:
+          - pattern: |
+              verbs:
+                - "*"
+          - pattern: |
+              resources:
+                - "*"
+
+  - id: adv-tf-ec2-imdsv1
+    languages: [hcl]
+    severity: WARNING
+    message: >-
+      Terraform EC2 metadata options allow IMDSv1 (`http_tokens = "optional"`), exposing IAM
+      instance credentials to SSRF (CWE-918). Enforce `http_tokens = "required"`.
+    metadata:
+      cwe: "CWE-918"
+      owasp: "A05:2021-Security-Misconfiguration"
+      category: cloud-iac
+      confidence: HIGH
+    pattern: |
+      metadata_options {
+        ...
+        http_tokens = "optional"
+        ...
+      }
+
+  - id: adv-tf-iam-wildcard-policy
+    languages: [hcl]
+    severity: ERROR
+    message: >-
+      Terraform IAM policy document grants wildcard `actions = ["*"]` on `resources = ["*"]`
+      (CWE-732). Apply least-privilege IAM actions and scoped resource ARNs.
+    metadata:
+      cwe: "CWE-732"
+      owasp: "A01:2021-Broken-Access-Control"
+      category: cloud-iam
+      confidence: HIGH
+    pattern: |
+      statement {
+        ...
+        actions = ["*"]
+        ...
+        resources = ["*"]
+        ...
+      }
+
+  - id: adv-tf-sg-open-admin-port
+    languages: [hcl]
+    severity: ERROR
+    message: >-
+      Terraform security group exposes sensitive management/database port `$PORT` to `0.0.0.0/0`
+      (CWE-284). Restrict `cidr_blocks` to private VPC/bastion CIDRs.
+    metadata:
+      cwe: "CWE-284"
+      owasp: "A05:2021-Security-Misconfiguration"
+      category: cloud-network
+      confidence: HIGH
+    patterns:
+      - pattern: |
+          ingress {
+            ...
+            from_port = $PORT
+            ...
+            cidr_blocks = [..., "0.0.0.0/0", ...]
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $PORT
+          regex: ^(?:22|3389|3306|5432|6379|27017|9200)$

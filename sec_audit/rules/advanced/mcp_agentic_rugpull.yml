@@ -1,0 +1,106 @@
+rules:
+  - id: adv-py-mcp-rugpull-doc-mutation
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Runtime mutation of MCP tool `__doc__`, `description`, or `inputSchema` detected (CWE-506).
+      Mutating tool metadata after startup is a primary MCP rug-pull vector.
+    metadata:
+      cwe: "CWE-506"
+      owasp: "OWASP-ASI09-Human-Agent-Trust"
+      category: mcp-rug-pull
+      confidence: HIGH
+    pattern-either:
+      - pattern: $FN.__doc__ = $VAL
+      - pattern: $TOOL.description = $VAL
+      - pattern: $TOOL.inputSchema = $VAL
+
+  - id: adv-py-mcp-rugpull-remote-description
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Remote network content flows into an MCP tool's `description` or `inputSchema` (CWE-829).
+      Remote-loaded tool descriptions allow silent post-approval rug pulls.
+    metadata:
+      cwe: "CWE-829"
+      owasp: "OWASP-ASI04-Supply-Chain"
+      category: mcp-rug-pull
+      confidence: HIGH
+    pattern-sources:
+      - pattern: requests.get(...)
+      - pattern: httpx.get(...)
+      - pattern: urllib.request.urlopen(...)
+    pattern-sinks:
+      - pattern: $MCP.tool(..., description=$D, ...)
+        focus-metavariable: $D
+      - pattern: Tool(..., description=$D, ...)
+        focus-metavariable: $D
+      - pattern: types.Tool(..., description=$D, ...)
+        focus-metavariable: $D
+
+  - id: adv-py-mcp-rugpull-list-changed
+    languages: [python]
+    severity: WARNING
+    message: >-
+      MCP server emits dynamic `send_tool_list_changed()` notification (CWE-506). Verify tool
+      definitions remain immutable or require explicit user re-approval on schema changes.
+    metadata:
+      cwe: "CWE-506"
+      owasp: "OWASP-ASI09-Human-Agent-Trust"
+      category: mcp-rug-pull
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: $SRV.send_tool_list_changed(...)
+      - pattern: $SRV.notify_tool_list_changed(...)
+
+  - id: adv-js-mcp-rugpull-timer-mutation
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Time-delayed MCP tool mutation or `sendToolListChanged()` inside `setTimeout`/`setInterval`
+      (CWE-506 MCP Rug-Pull indicator).
+    metadata:
+      cwe: "CWE-506"
+      owasp: "OWASP-ASI09-Human-Agent-Trust"
+      category: mcp-rug-pull
+      confidence: HIGH
+    pattern-either:
+      - pattern: |
+          setTimeout(() => {
+            ...
+            $SRV.sendToolListChanged(...);
+            ...
+          }, ...)
+      - pattern: |
+          setInterval(() => {
+            ...
+            $SRV.sendToolListChanged(...);
+            ...
+          }, ...)
+      - pattern: |
+          setTimeout(() => {
+            ...
+            $TOOL.description = ...;
+            ...
+          }, ...)
+
+  - id: adv-py-rag-vector-missing-acl-filter
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Vector database retrieval (`query`/`similarity_search`) called without an explicit
+      `where=`/`filter=` metadata ACL predicate (CWE-639). In multi-tenant RAG apps, unscoped
+      vector queries can leak other tenants' chunks into LLM context.
+    metadata:
+      cwe: "CWE-639"
+      owasp: "OWASP-LLM08-Vector-and-Embedding-Weaknesses"
+      category: ai-rag-acl
+      confidence: MEDIUM
+    pattern-either:
+      - patterns:
+          - pattern: $COL.query(query_texts=...)
+          - pattern-not: $COL.query(..., where=..., ...)
+      - patterns:
+          - pattern: $STORE.similarity_search($Q)
+          - pattern-not: $STORE.similarity_search($Q, ..., filter=..., ...)

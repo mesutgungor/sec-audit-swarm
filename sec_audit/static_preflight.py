@@ -36,6 +36,8 @@ from sec_audit.rule_router import apply_policy_to_finding, load_repo_policy, run
 from sec_audit.sbom_supply_chain import run_supply_chain_preflight
 
 DEFAULT_SEMGREP_RULES = Path(__file__).resolve().parent / "rules" / "baseline_rules.yml"
+DEFAULT_SEMGREP_ADVANCED_RULES = Path(__file__).resolve().parent / "rules" / "advanced"
+DEFAULT_SEMGREP_PQC_RULES = Path(__file__).resolve().parent / "rules" / "pqc_rules.yml"
 DEFAULT_SEMGREP_AI_RULES = Path(__file__).resolve().parent / "rules" / "semgrep_ai"
 
 IGNORED_DIRS = {
@@ -81,6 +83,8 @@ LANGUAGE_BY_SUFFIX = {
     ".sql": "sql",
     ".yml": "yaml",
     ".yaml": "yaml",
+    ".xml": "xml",
+    ".plist": "xml",
     ".json": "json",
     ".toml": "toml",
     ".env": "dotenv",
@@ -679,6 +683,10 @@ def _run_semgrep(
     if not effective_configs:
         if DEFAULT_SEMGREP_RULES.exists():
             effective_configs.append(str(DEFAULT_SEMGREP_RULES))
+        if DEFAULT_SEMGREP_ADVANCED_RULES.exists():
+            effective_configs.append(str(DEFAULT_SEMGREP_ADVANCED_RULES))
+        if DEFAULT_SEMGREP_PQC_RULES.exists():
+            effective_configs.append(str(DEFAULT_SEMGREP_PQC_RULES))
         if DEFAULT_SEMGREP_AI_RULES.exists():
             effective_configs.append(str(DEFAULT_SEMGREP_AI_RULES))
         if not effective_configs:

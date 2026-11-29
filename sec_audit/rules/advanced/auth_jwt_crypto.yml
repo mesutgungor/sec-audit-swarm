@@ -1,0 +1,207 @@
+rules:
+  - id: adv-py-jwt-unverified-decode
+    languages: [python]
+    severity: ERROR
+    message: >-
+      JWT decoded with signature verification disabled or `alg: none` permitted (CWE-347).
+      Always enforce signature verification and pin an explicit asymmetric/HMAC algorithm list.
+    metadata:
+      cwe: "CWE-347"
+      owasp: "A07:2021-Identification-and-Authentication-Failures"
+      category: auth-jwt
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
+      - pattern: jwt.decode(..., verify=False, ...)
+      - pattern: 'jwt.decode(..., algorithms=[..., "none", ...], ...)'
+
+  - id: adv-js-jwt-none-or-unverified
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      JWT allows `none` algorithm or uses unverified `jwt.decode()` for authentication decisions
+      instead of `jwt.verify()` with an explicit algorithm allowlist (CWE-347).
+    metadata:
+      cwe: "CWE-347"
+      owasp: "A07:2021-Identification-and-Authentication-Failures"
+      category: auth-jwt
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'jwt.verify($T, $K, { ..., algorithms: [..., "none", ...], ... })'
+      - pattern: 'jwt.verify($T, $K, { ..., algorithms: [..., "NONE", ...], ... })'
+
+  - id: adv-py-django-mark-safe-dynamic
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Dynamic string passed to `mark_safe()` bypasses Django HTML auto-escaping (CWE-79 XSS).
+      Use `django.utils.html.format_html()` so dynamic arguments are safely escaped.
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021-Injection"
+      category: xss
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: mark_safe(f"...")
+          - pattern: mark_safe($A + $B)
+          - pattern: mark_safe($FMT % $ARG)
+          - pattern: mark_safe($FMT.format(...))
+      - pattern-not: mark_safe("...")
+
+  - id: adv-py-django-csrf-exempt
+    languages: [python]
+    severity: WARNING
+    message: >-
+      `@csrf_exempt` disables Django CSRF protection on this view (CWE-352). Confirm this
+      endpoint uses non-cookie token auth (e.g., Bearer/HMAC) and cannot be abused cross-site.
+    metadata:
+      cwe: "CWE-352"
+      owasp: "A01:2021-Broken-Access-Control"
+      category: csrf
+      confidence: MEDIUM
+    pattern: |
+      @csrf_exempt
+      def $FUNC(...):
+          ...
+
+  - id: adv-py-django-permissive-allowed-hosts
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Wildcard `ALLOWED_HOSTS = ["*"]` allows Host header poisoning (password-reset link
+      hijacking and cache poisoning, CWE-644). Specify explicit production hostnames.
+    metadata:
+      cwe: "CWE-644"
+      owasp: "A05:2021-Security-Misconfiguration"
+      category: host-header
+      confidence: HIGH
+    pattern-either:
+      - pattern: ALLOWED_HOSTS = ["*"]
+      - pattern: ALLOWED_HOSTS = ['*']
+
+  - id: adv-py-timing-attack-secret-compare
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Non-constant-time comparison (`==`/`!=`) on security-sensitive secret/signature variable
+      `$SECRET` risks timing side-channel leakage (CWE-208). Use `hmac.compare_digest()`.
+    metadata:
+      cwe: "CWE-208"
+      owasp: "A02:2021-Cryptographic-Failures"
+      category: crypto-timing
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $SECRET == $OTHER
+          - pattern: $SECRET != $OTHER
+      - metavariable-regex:
+          metavariable: $SECRET
+          regex: (?i)^.*(?:hmac|signature|sig_hex|expected_sig|webhook_secret|api_key|bearer_token|csrf_token|reset_token)$
+      - pattern-not: $SECRET == None
+      - pattern-not: $SECRET != None
+      - pattern-not: $SECRET == ""
+      - pattern-not: $SECRET != ""
+
+  - id: adv-js-timing-attack-secret-compare
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Non-constant-time comparison (`===`/`!==`) on secret/signature variable `$SECRET` risks
+      timing side-channel leakage (CWE-208). Use `crypto.timingSafeEqual()`.
+    metadata:
+      cwe: "CWE-208"
+      owasp: "A02:2021-Cryptographic-Failures"
+      category: crypto-timing
+      confidence: MEDIUM
+    patterns:
+      - pattern-either:
+          - pattern: $SECRET === $OTHER
+          - pattern: $SECRET !== $OTHER
+      - metavariable-regex:
+          metavariable: $SECRET
+          regex: (?i)^.*(?:hmac|signature|expectedSig|webhookSecret|apiKey|csrfToken|resetToken)$
+      - pattern-not: $SECRET === null
+      - pattern-not: $SECRET !== null
+      - pattern-not: $SECRET === undefined
+      - pattern-not: $SECRET !== undefined
+      - pattern-not: $SECRET === ""
+      - pattern-not: $SECRET !== ""
+
+  - id: adv-py-aes-ecb-or-static-iv
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Insecure AES mode (`ECB`) or hardcoded static IV/nonce detected (CWE-327/CWE-329).
+      Use authenticated encryption (`AESGCM` / `ChaCha20Poly1305`) with a unique random nonce per encryption.
+    metadata:
+      cwe: "CWE-327"
+      owasp: "A02:2021-Cryptographic-Failures"
+      category: crypto
+      confidence: HIGH
+    pattern-either:
+      - pattern: modes.ECB()
+      - pattern: AES.new($KEY, AES.MODE_ECB, ...)
+      - pattern: modes.CBC(b"...")
+      - pattern: modes.GCM(b"...")
+
+  - id: adv-py-tarfile-zipslip
+    languages: [python]
+    severity: ERROR
+    message: >-
+      `tarfile.extractall()` called without `filter="data"` or `filter="tar"` is vulnerable to
+      Tar Slip / symlink path traversal (CWE-22).
+    metadata:
+      cwe: "CWE-22"
+      owasp: "A01:2021-Broken-Access-Control"
+      category: path-traversal
+      confidence: HIGH
+    patterns:
+      - pattern: $TAR.extractall(...)
+      - pattern-not: $TAR.extractall(..., filter=...)
+      - pattern-inside: |
+          with tarfile.open(...) as $TAR:
+              ...
+
+  - id: adv-py-xml-xxe-lxml
+    languages: [python]
+    severity: ERROR
+    message: >-
+      `lxml.etree.XMLParser` explicitly enables `resolve_entities=True` (CWE-611 XXE).
+      Disable external entity resolution (`resolve_entities=False`, `no_network=True`) or use `defusedxml`.
+    metadata:
+      cwe: "CWE-611"
+      owasp: "A05:2021-Security-Misconfiguration"
+      category: xxe
+      confidence: HIGH
+    pattern: lxml.etree.XMLParser(..., resolve_entities=True, ...)
+
+  - id: adv-js-cors-wildcard-credentials
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Overly permissive CORS configuration reflects arbitrary origins or `*` alongside
+      `credentials: true` (CWE-942), enabling cross-origin authenticated data theft.
+    metadata:
+      cwe: "CWE-942"
+      owasp: "A05:2021-Security-Misconfiguration"
+      category: cors
+      confidence: HIGH
+    pattern-either:
+      - pattern: 'cors({ ..., origin: true, ..., credentials: true, ... })'
+      - pattern: 'cors({ ..., credentials: true, ..., origin: true, ... })'
+      - pattern: 'cors({ ..., origin: "*", ..., credentials: true, ... })'
+      - pattern: 'cors({ ..., credentials: true, ..., origin: "*", ... })'
+
+  - id: adv-py-cors-wildcard-credentials
+    languages: [python]
+    severity: ERROR
+    message: >-
+      CORS middleware configured with wildcard `allow_origins=["*"]` and `allow_credentials=True`
+      (CWE-942). Restrict `allow_origins` to explicit trusted origins.
+    metadata:
+      cwe: "CWE-942"
+      owasp: "A05:2021-Security-Misconfiguration"
+      category: cors
+      confidence: HIGH
+    pattern: $APP.add_middleware(CORSMiddleware, ..., allow_origins=["*"], ..., allow_credentials=True, ...)

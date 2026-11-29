@@ -1960,6 +1960,149 @@ class TestPreflightAndExport(unittest.TestCase):
             self.assertGreaterEqual(self_manifest["tool_count"], 13)
             self.assertFalse(diff_mcp_tool_manifests(self_manifest, self_manifest)["drift_detected"])
 
+    def test_advanced_semgrep_taint_rules_and_rules_check(self) -> None:
+        import shutil
+        from sec_audit.rule_router import inspect_file_rules
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "adv_semgrep_repo"
+            repo.mkdir()
+            (repo / ".github" / "workflows").mkdir(parents=True)
+            (repo / "app.py").write_text(
+                "import hmac, jwt, requests, tarfile\n"
+                "def handler(request, cur, expected_sig, provided):\n"
+                "    uid = request.args.get('id')\n"
+                "    cur.execute(f'SELECT * FROM users WHERE id={uid}')\n"
+                "    safe_id = int(request.args.get('safe_id'))\n"
+                "    cur.execute(f'SELECT * FROM users WHERE id={safe_id}')\n"
+                "    url = request.args.get('url')\n"
+                "    requests.get(url)\n"
+                "    jwt.decode('tok', options={'verify_signature': False})\n"
+                "    if expected_sig == provided:\n"
+                "        pass\n"
+                "    with tarfile.open('a.tar') as tf:\n"
+                "        tf.extractall('/tmp/out')\n",
+                encoding="utf-8",
+            )
+            (repo / "main.tf").write_text(
+                'resource "aws_instance" "web" {\n'
+                '  metadata_options {\n'
+                '    http_tokens = "optional"\n'
+                '  }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (repo / ".github" / "workflows" / "pr.yml").write_text(
+                "on:\n"
+                "  pull_request_target:\n"
+                "jobs:\n"
+                "  build:\n"
+                "    permissions: write-all\n"
+                "    steps:\n"
+                "      - uses: actions/checkout@v4\n"
+                "        with:\n"
+                "          ref: ${{ github.event.pull_request.head.sha }}\n"
+                "      - run: echo ${{ github.event.issue.title }}\n",
+                encoding="utf-8",
+            )
+            (repo / "AuthManager.swift").write_text(
+                'import Foundation\n'
+                'func saveToken(_ tok: String) {\n'
+                '    UserDefaults.standard.set(tok, forKey: "auth_token")\n'
+                '    let acc = kSecAttrAccessibleAlways\n'
+                '    _ = acc\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (repo / "MainActivity.kt").write_text(
+                'class MainActivity {\n'
+                '    fun load(db: Any, wv: Any, uid: String) {\n'
+                '        val c = Cipher.getInstance("AES")\n'
+                '        wv.addJavascriptInterface(this, "bridge")\n'
+                '        db.rawQuery("SELECT * FROM u WHERE id=" + uid, null)\n'
+                '    }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (repo / "XmlUtil.java").write_text(
+                'import javax.xml.parsers.DocumentBuilderFactory;\n'
+                'import org.springframework.expression.spel.standard.SpelExpressionParser;\n'
+                'class XmlUtil {\n'
+                '    void run(String expr) throws Exception {\n'
+                '        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();\n'
+                '        new SpelExpressionParser().parseExpression(expr);\n'
+                '    }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (repo / "AndroidManifest.xml").write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                '  <application android:debuggable="true" android:allowBackup="true">\n'
+                '    <service android:name=".SyncService" android:exported="true"/>\n'
+                '  </application>\n'
+                '</manifest>\n',
+                encoding="utf-8",
+            )
+
+            # rules-check must expose advanced & PQC Semgrep rules for python, terraform, swift, kotlin, java & xml
+            py_rc = inspect_file_rules(repo, "app.py")
+            self.assertIn("adv-py-taint-sqli-web", py_rc["semgrep_advanced_rules_for_language"])
+            self.assertIn("adv-py-jwt-unverified-decode", py_rc["semgrep_advanced_rules_for_language"])
+            self.assertIn("sec-audit.pqc.python-rsa-keygen", py_rc["semgrep_pqc_rules_for_language"])
+
+            tf_rc = inspect_file_rules(repo, "main.tf")
+            self.assertIn("adv-tf-ec2-imdsv1", tf_rc["semgrep_advanced_rules_for_language"])
+            swift_rc = inspect_file_rules(repo, "AuthManager.swift")
+            self.assertIn("adv-ios-swift-userdefaults-secret", swift_rc["semgrep_advanced_rules_for_language"])
+            kt_rc = inspect_file_rules(repo, "MainActivity.kt")
+            self.assertIn("adv-jvm-cipher-aes-ecb-default", kt_rc["semgrep_advanced_rules_for_language"])
+            xml_rc = inspect_file_rules(repo, "AndroidManifest.xml")
+            self.assertIn("adv-android-manifest-debuggable-cleartext", xml_rc["semgrep_advanced_rules_for_language"])
+
+            # If semgrep is installed locally, verify real taint + AST + YAML + HCL + Mobile/JVM rule execution
+            if shutil.which("semgrep"):
+                proc = subprocess.run(
+                    [
+                        "semgrep",
+                        "--config",
+                        str(REPO_ROOT / "sec_audit" / "rules" / "advanced"),
+                        "--metrics=off",
+                        "--no-git-ignore",
+                        "--json",
+                        str(repo),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                data = json.loads(proc.stdout)
+                hit_ids = {r["check_id"].split(".")[-1] for r in data.get("results", [])}
+                self.assertIn("adv-py-taint-sqli-web", hit_ids)
+                self.assertIn("adv-py-taint-ssrf-web", hit_ids)
+                self.assertIn("adv-py-jwt-unverified-decode", hit_ids)
+                self.assertIn("adv-py-timing-attack-secret-compare", hit_ids)
+                self.assertIn("adv-py-tarfile-zipslip", hit_ids)
+                self.assertIn("adv-tf-ec2-imdsv1", hit_ids)
+                self.assertIn("adv-gha-write-all-permissions", hit_ids)
+                self.assertIn("adv-gha-script-injection-run", hit_ids)
+                self.assertIn("adv-gha-pull-request-target-checkout", hit_ids)
+                # Mobile & JVM rules
+                self.assertIn("adv-ios-swift-userdefaults-secret", hit_ids)
+                self.assertIn("adv-ios-swift-keychain-accessible-always", hit_ids)
+                self.assertIn("adv-jvm-cipher-aes-ecb-default", hit_ids)
+                self.assertIn("adv-android-webview-js-interface-or-file-access", hit_ids)
+                self.assertIn("adv-android-sqlite-rawquery-concat", hit_ids)
+                self.assertIn("adv-java-xxe-documentbuilder", hit_ids)
+                self.assertIn("adv-jvm-spring-spel-injection", hit_ids)
+                self.assertIn("adv-android-manifest-debuggable-cleartext", hit_ids)
+                self.assertIn("adv-android-manifest-exported-no-permission", hit_ids)
+                # Confirm sanitizer precision: SQLi fires only once (on unsanitized uid, NOT int(safe_id))
+                sqli_hits = [
+                    r for r in data.get("results", [])
+                    if r["check_id"].endswith("adv-py-taint-sqli-web")
+                ]
+                self.assertEqual(len(sqli_hits), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

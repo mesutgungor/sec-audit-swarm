@@ -22,6 +22,8 @@ from sec_audit.git_diff import IgnoreRules, load_ignore_rules
 
 VALID_SEVERITIES = {"critical", "high", "medium", "low", "info"}
 DEFAULT_SEMGREP_RULES = Path(__file__).resolve().parent / "rules" / "baseline_rules.yml"
+DEFAULT_SEMGREP_ADVANCED_RULES = Path(__file__).resolve().parent / "rules" / "advanced"
+DEFAULT_SEMGREP_PQC_RULES = Path(__file__).resolve().parent / "rules" / "pqc_rules.yml"
 DEFAULT_SEMGREP_AI_RULES = Path(__file__).resolve().parent / "rules" / "semgrep_ai"
 
 LANGUAGE_BY_SUFFIX: dict[str, str] = {
@@ -53,6 +55,8 @@ LANGUAGE_BY_SUFFIX: dict[str, str] = {
     ".sql": "sql",
     ".yml": "yaml",
     ".yaml": "yaml",
+    ".xml": "xml",
+    ".plist": "xml",
     ".json": "json",
     ".toml": "toml",
     ".env": "dotenv",
@@ -397,10 +401,8 @@ def run_custom_repo_rules(
     }
 
 
-def _parse_baseline_semgrep_rules_for_lang(lang: str) -> list[str]:
-    """Lightweight offline YAML scanner to list baseline Semgrep rule IDs matching `lang`."""
-    if not DEFAULT_SEMGREP_RULES.is_file():
-        return []
+def _parse_semgrep_rule_ids_for_lang(rule_files: list[Path], lang: str) -> list[str]:
+    """Lightweight offline YAML scanner to list Semgrep rule IDs matching `lang`."""
     lang_aliases = {lang.lower()}
     if lang == "javascript":
         lang_aliases.update({"js", "javascript"})
@@ -412,22 +414,46 @@ def _parse_baseline_semgrep_rules_for_lang(lang: str) -> list[str]:
         lang_aliases.update({"bash", "sh", "shell"})
     elif lang == "cpp":
         lang_aliases.update({"c", "cpp"})
+    elif lang in {"terraform", "hcl"}:
+        lang_aliases.update({"hcl", "terraform"})
+    elif lang in {"xml", "plist"}:
+        lang_aliases.update({"xml"})
 
     matched: list[str] = []
-    current_id: str | None = None
-    try:
-        for raw in DEFAULT_SEMGREP_RULES.read_text(encoding="utf-8", errors="replace").splitlines():
-            s = raw.strip()
-            if s.startswith("- id:"):
-                current_id = s.split(":", 1)[1].strip().strip("\"'")
-            elif current_id and s.startswith("languages:"):
-                langs_raw = s.split(":", 1)[1].strip().strip("[]")
-                langs = {x.strip().strip("\"'").lower() for x in langs_raw.split(",") if x.strip()}
-                if langs & lang_aliases or "generic" in langs:
-                    matched.append(current_id)
-    except OSError:
-        return []
+    for rf in rule_files:
+        if not rf.is_file():
+            continue
+        current_id: str | None = None
+        try:
+            for raw in rf.read_text(encoding="utf-8", errors="replace").splitlines():
+                s = raw.strip()
+                if s.startswith("- id:"):
+                    current_id = s.split(":", 1)[1].strip().strip("\"'")
+                elif current_id and s.startswith("languages:"):
+                    langs_raw = s.split(":", 1)[1].strip().strip("[]")
+                    langs = {x.strip().strip("\"'").lower() for x in langs_raw.split(",") if x.strip()}
+                    if langs & lang_aliases or "generic" in langs:
+                        matched.append(current_id)
+        except OSError:
+            continue
     return matched
+
+
+def _parse_baseline_semgrep_rules_for_lang(lang: str) -> list[str]:
+    return _parse_semgrep_rule_ids_for_lang([DEFAULT_SEMGREP_RULES], lang)
+
+
+def _parse_advanced_semgrep_rules_for_lang(lang: str) -> list[str]:
+    if not DEFAULT_SEMGREP_ADVANCED_RULES.is_dir():
+        return []
+    files = sorted(DEFAULT_SEMGREP_ADVANCED_RULES.rglob("*.yml")) + sorted(
+        DEFAULT_SEMGREP_ADVANCED_RULES.rglob("*.yaml")
+    )
+    return _parse_semgrep_rule_ids_for_lang(files, lang)
+
+
+def _parse_pqc_semgrep_rules_for_lang(lang: str) -> list[str]:
+    return _parse_semgrep_rule_ids_for_lang([DEFAULT_SEMGREP_PQC_RULES], lang)
 
 
 def _list_ai_semgrep_rule_files(lang: str) -> list[str]:
@@ -718,6 +744,8 @@ def inspect_file_rules(target_dir: str | Path, file_path: str) -> dict[str, Any]
     ]
 
     baseline_rule_ids = _parse_baseline_semgrep_rules_for_lang(lang)
+    advanced_rule_ids = _parse_advanced_semgrep_rules_for_lang(lang)
+    pqc_rule_ids = _parse_pqc_semgrep_rules_for_lang(lang)
     ai_rule_files = _list_ai_semgrep_rule_files(lang)
 
     return {
@@ -739,6 +767,8 @@ def inspect_file_rules(target_dir: str | Path, file_path: str) -> dict[str, Any]
         "scanners": scanners,
         "applicable_scanner_count": sum(1 for s in scanners if s["applies"]),
         "semgrep_baseline_rules_for_language": baseline_rule_ids,
+        "semgrep_advanced_rules_for_language": advanced_rule_ids,
+        "semgrep_pqc_rules_for_language": pqc_rule_ids,
         "semgrep_ai_rule_files_for_language": ai_rule_files[:25],
         "semgrep_ai_rule_files_total": len(ai_rule_files),
         "custom_rules": custom_rule_decisions,

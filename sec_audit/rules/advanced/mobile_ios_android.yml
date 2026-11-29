@@ -1,0 +1,302 @@
+rules:
+  # =========================================================================
+  # iOS / Swift (OWASP MASVS-STORAGE / MASVS-NETWORK / MASVS-CRYPTO / PLATFORM)
+  # =========================================================================
+  - id: adv-ios-swift-userdefaults-secret
+    languages: [swift]
+    severity: ERROR
+    message: >-
+      Sensitive credential/token stored in unencrypted `UserDefaults` (OWASP MASVS-STORAGE,
+      CWE-312). Store tokens and secrets in iOS Keychain with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`.
+    metadata:
+      cwe: "CWE-312"
+      owasp: "MASVS-STORAGE-1"
+      category: mobile-ios-storage
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: 'UserDefaults.standard.set($VAL, forKey: $KEY)'
+          - pattern: '$UD.set($VAL, forKey: $KEY)'
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: (?i)^["'].*(?:token|secret|password|passwd|api_?key|jwt|session|credential|auth|private_?key).*["']$
+
+  - id: adv-ios-swift-keychain-accessible-always
+    languages: [swift]
+    severity: ERROR
+    message: >-
+      iOS Keychain item uses deprecated `kSecAttrAccessibleAlways` or
+      `kSecAttrAccessibleAlwaysThisDeviceOnly`, leaving secrets readable while the device is locked
+      (OWASP MASVS-STORAGE, CWE-522). Use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`.
+    metadata:
+      cwe: "CWE-522"
+      owasp: "MASVS-STORAGE-1"
+      category: mobile-ios-storage
+      confidence: HIGH
+    pattern-either:
+      - pattern: kSecAttrAccessibleAlways
+      - pattern: kSecAttrAccessibleAlwaysThisDeviceOnly
+
+  - id: adv-ios-swift-tls-trust-bypass
+    languages: [swift]
+    severity: ERROR
+    message: >-
+      iOS `URLSession` accepts server trust via `URLCredential(trust:)` inside an authentication
+      challenge without `SecTrustEvaluateWithError` certificate/pin verification (OWASP MASVS-NETWORK,
+      CWE-295).
+    metadata:
+      cwe: "CWE-295"
+      owasp: "MASVS-NETWORK-1"
+      category: mobile-ios-network
+      confidence: MEDIUM
+    patterns:
+      - pattern: '$COMP(.useCredential, URLCredential(trust: $TRUST))'
+      - pattern-not-inside: |
+          func $FN(...) {
+            ...
+            SecTrustEvaluateWithError(...)
+            ...
+          }
+
+  - id: adv-ios-swift-webview-universal-file-access
+    languages: [swift]
+    severity: ERROR
+    message: >-
+      iOS `WKWebView` enables `allowUniversalAccessFromFileURLs` or `allowFileAccessFromFileURLs`,
+      allowing malicious local HTML to read arbitrary app sandbox files (OWASP MASVS-PLATFORM, CWE-200).
+    metadata:
+      cwe: "CWE-200"
+      owasp: "MASVS-PLATFORM-2"
+      category: mobile-ios-webview
+      confidence: HIGH
+    pattern-either:
+      - pattern: '$PREFS.setValue(true, forKey: "allowUniversalAccessFromFileURLs")'
+      - pattern: '$PREFS.setValue(true, forKey: "allowFileAccessFromFileURLs")'
+
+  - id: adv-ios-swift-weak-commoncrypto
+    languages: [swift]
+    severity: ERROR
+    message: >-
+      Weak or deprecated CommonCrypto primitive (`CC_MD5`, `CC_SHA1`, `kCCAlgorithmDES`,
+      `kCCAlgorithm3DES`, `kCCOptionECBMode`) detected in Swift (OWASP MASVS-CRYPTO, CWE-327).
+      Use CryptoKit `AES.GCM`, `ChaChaPoly`, and `SHA256`/`SHA512`.
+    metadata:
+      cwe: "CWE-327"
+      owasp: "MASVS-CRYPTO-1"
+      category: mobile-ios-crypto
+      confidence: HIGH
+    pattern-either:
+      - pattern: CC_MD5(...)
+      - pattern: CC_SHA1(...)
+      - pattern: kCCAlgorithmDES
+      - pattern: kCCAlgorithm3DES
+      - pattern: kCCOptionECBMode
+
+  - id: adv-ios-plist-ats-disabled
+    languages: [xml]
+    severity: ERROR
+    message: >-
+      iOS `Info.plist` disables App Transport Security (`NSAllowsArbitraryLoads` or
+      `NSExceptionAllowsInsecureHTTPLoads`), permitting cleartext HTTP traffic (OWASP MASVS-NETWORK, CWE-319).
+    metadata:
+      cwe: "CWE-319"
+      owasp: "MASVS-NETWORK-1"
+      category: mobile-ios-network
+      confidence: HIGH
+    pattern-either:
+      - pattern: |
+          <key>NSAllowsArbitraryLoads</key>
+          <true/>
+      - pattern: |
+          <key>NSExceptionAllowsInsecureHTTPLoads</key>
+          <true/>
+
+  # =========================================================================
+  # Android (Kotlin, Java & Android XML — OWASP MASVS)
+  # =========================================================================
+  - id: adv-android-manifest-debuggable-cleartext
+    languages: [xml]
+    severity: ERROR
+    message: >-
+      Android manifest enables `android:debuggable="true"` or `android:usesCleartextTraffic="true"`
+      (OWASP MASVS-RESILIENCE / MASVS-NETWORK, CWE-489/CWE-319). Disable both for production builds.
+    metadata:
+      cwe: "CWE-489"
+      owasp: "MASVS-RESILIENCE-2"
+      category: mobile-android-manifest
+      confidence: HIGH
+    pattern-either:
+      - pattern: '<application ... android:debuggable="true" ...>...</application>'
+      - pattern: '<application ... android:usesCleartextTraffic="true" ...>...</application>'
+
+  - id: adv-android-manifest-allow-backup
+    languages: [xml]
+    severity: WARNING
+    message: >-
+      Android manifest enables `android:allowBackup="true"`, allowing adb/cloud extraction of
+      private app data unless strict backup exclusion rules are configured (OWASP MASVS-STORAGE, CWE-530).
+    metadata:
+      cwe: "CWE-530"
+      owasp: "MASVS-STORAGE-2"
+      category: mobile-android-manifest
+      confidence: MEDIUM
+    pattern: '<application ... android:allowBackup="true" ...>...</application>'
+
+  - id: adv-android-manifest-exported-no-permission
+    languages: [xml]
+    severity: WARNING
+    message: >-
+      Exported Android component (`android:exported="true"`) lacks an explicit `android:permission`
+      guard (OWASP MASVS-PLATFORM, CWE-926). Verify whether third-party apps should invoke it.
+    metadata:
+      cwe: "CWE-926"
+      owasp: "MASVS-PLATFORM-1"
+      category: mobile-android-ipc
+      confidence: MEDIUM
+    pattern-either:
+      - patterns:
+          - pattern: '<service ... android:exported="true" .../>'
+          - pattern-not: '<service ... android:permission="..." .../>'
+      - patterns:
+          - pattern: '<receiver ... android:exported="true" .../>'
+          - pattern-not: '<receiver ... android:permission="..." .../>'
+      - patterns:
+          - pattern: '<provider ... android:exported="true" .../>'
+          - pattern-not: '<provider ... android:permission="..." .../>'
+
+  - id: adv-android-network-security-cleartext-or-user-ca
+    languages: [xml]
+    severity: ERROR
+    message: >-
+      Android `network_security_config.xml` allows cleartext HTTP or trusts user-installed CA
+      certificates in production (OWASP MASVS-NETWORK, CWE-295/CWE-319).
+    metadata:
+      cwe: "CWE-295"
+      owasp: "MASVS-NETWORK-1"
+      category: mobile-android-network
+      confidence: HIGH
+    pattern-either:
+      - pattern: '<base-config ... cleartextTrafficPermitted="true" ...>...</base-config>'
+      - pattern: '<domain-config ... cleartextTrafficPermitted="true" ...>...</domain-config>'
+      - pattern: '<certificates ... src="user" .../>'
+
+  - id: adv-android-java-webview-ssl-proceed
+    languages: [java]
+    severity: ERROR
+    message: >-
+      Android `WebViewClient.onReceivedSslError` calls `handler.proceed()`, silently bypassing TLS
+      certificate verification and exposing WebView sessions to MITM (OWASP MASVS-NETWORK, CWE-295).
+    metadata:
+      cwe: "CWE-295"
+      owasp: "MASVS-NETWORK-1"
+      category: mobile-android-webview
+      confidence: HIGH
+    patterns:
+      - pattern: $HANDLER.proceed();
+      - pattern-inside: |
+          public void onReceivedSslError(WebView $V, SslErrorHandler $HANDLER, SslError $E) {
+            ...
+          }
+
+  - id: adv-android-kotlin-webview-ssl-proceed
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      Android Kotlin `WebViewClient.onReceivedSslError` calls `handler.proceed()`, silently bypassing
+      TLS certificate verification (OWASP MASVS-NETWORK, CWE-295).
+    metadata:
+      cwe: "CWE-295"
+      owasp: "MASVS-NETWORK-1"
+      category: mobile-android-webview
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: $HANDLER.proceed()
+          - pattern: $HANDLER?.proceed()
+      - pattern-inside: |
+          override fun onReceivedSslError(...) {
+            ...
+          }
+
+  - id: adv-android-webview-js-interface-or-file-access
+    languages: [java, kotlin]
+    severity: ERROR
+    message: >-
+      Dangerous Android `WebView` setting (`addJavascriptInterface`, `allowUniversalAccessFromFileURLs`,
+      or `allowFileAccessFromFileURLs`) exposes native Java/Kotlin methods or local sandbox files to
+      web content (OWASP MASVS-PLATFORM, CWE-749).
+    metadata:
+      cwe: "CWE-749"
+      owasp: "MASVS-PLATFORM-2"
+      category: mobile-android-webview
+      confidence: HIGH
+    pattern-either:
+      - pattern: $WV.addJavascriptInterface(...)
+      - pattern: $SETTINGS.setAllowUniversalAccessFromFileURLs(true)
+      - pattern: $SETTINGS.setAllowFileAccessFromFileURLs(true)
+
+  - id: adv-android-kotlin-webview-file-access-prop
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      Android Kotlin `WebSettings` enables universal or cross-file access from `file://` URLs
+      (OWASP MASVS-PLATFORM, CWE-749).
+    metadata:
+      cwe: "CWE-749"
+      owasp: "MASVS-PLATFORM-2"
+      category: mobile-android-webview
+      confidence: HIGH
+    pattern-either:
+      - pattern: $SETTINGS.allowUniversalAccessFromFileURLs = true
+      - pattern: $SETTINGS.allowFileAccessFromFileURLs = true
+
+  - id: adv-android-world-readable-storage
+    languages: [java, kotlin]
+    severity: ERROR
+    message: >-
+      Deprecated `MODE_WORLD_READABLE` / `MODE_WORLD_WRITEABLE` exposes app private files or
+      SharedPreferences to other apps on the device (OWASP MASVS-STORAGE, CWE-732). Use `MODE_PRIVATE`
+      and `EncryptedSharedPreferences`.
+    metadata:
+      cwe: "CWE-732"
+      owasp: "MASVS-STORAGE-1"
+      category: mobile-android-storage
+      confidence: HIGH
+    pattern-either:
+      - pattern: Context.MODE_WORLD_READABLE
+      - pattern: Context.MODE_WORLD_WRITEABLE
+      - pattern: MODE_WORLD_READABLE
+      - pattern: MODE_WORLD_WRITEABLE
+
+  - id: adv-android-sqlite-rawquery-concat
+    languages: [java, kotlin]
+    severity: ERROR
+    message: >-
+      Android SQLite `rawQuery`/`execSQL` invoked with string concatenation instead of `?`
+      selectionArgs placeholders (CWE-89 SQL Injection).
+    metadata:
+      cwe: "CWE-89"
+      owasp: "MASVS-CODE-4"
+      category: mobile-android-sqli
+      confidence: HIGH
+    pattern-either:
+      - pattern: $DB.rawQuery($A + $B, ...)
+      - pattern: $DB.execSQL($A + $B, ...)
+      - pattern: $DB.execSQL($A + $B)
+
+  - id: adv-android-pendingintent-mutable
+    languages: [java, kotlin]
+    severity: WARNING
+    message: >-
+      Android `PendingIntent` created with `FLAG_MUTABLE` or flag `0` risks Intent hijacking if
+      wrapped around an implicit Intent (OWASP MASVS-PLATFORM, CWE-927). Prefer `PendingIntent.FLAG_IMMUTABLE`.
+    metadata:
+      cwe: "CWE-927"
+      owasp: "MASVS-PLATFORM-1"
+      category: mobile-android-ipc
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: PendingIntent.FLAG_MUTABLE
+      - pattern: PendingIntent.getActivity($CTX, $REQ, $INTENT, 0)
+      - pattern: PendingIntent.getBroadcast($CTX, $REQ, $INTENT, 0)
+      - pattern: PendingIntent.getService($CTX, $REQ, $INTENT, 0)

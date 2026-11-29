@@ -1,0 +1,290 @@
+rules:
+  - id: adv-py-taint-sqli-web
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Tainted web request data flows into raw SQL execution without parameterization (CWE-89).
+      Use bound parameters instead of formatting or concatenating untrusted input into SQL.
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021-Injection"
+      category: injection
+      confidence: HIGH
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.args[...]
+      - pattern: request.form.get(...)
+      - pattern: request.form[...]
+      - pattern: request.json[...]
+      - pattern: request.values.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.GET[...]
+      - pattern: request.POST.get(...)
+      - pattern: request.POST[...]
+    pattern-sanitizers:
+      - pattern: int(...)
+      - pattern: float(...)
+      - pattern: bool(...)
+      - pattern: uuid.UUID(...)
+    pattern-sinks:
+      - pattern: $CUR.execute($Q, ...)
+        focus-metavariable: $Q
+      - pattern: RawSQL($Q, ...)
+        focus-metavariable: $Q
+      - pattern: sqlalchemy.text($Q)
+        focus-metavariable: $Q
+
+  - id: adv-py-taint-ssrf-web
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Tainted web request data reaches an outbound HTTP client without URL allowlist or
+      private-IP validation (CWE-918 SSRF).
+    metadata:
+      cwe: "CWE-918"
+      owasp: "A10:2021-Server-Side-Request-Forgery"
+      category: ssrf
+      confidence: HIGH
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.args[...]
+      - pattern: request.form.get(...)
+      - pattern: request.json[...]
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+    pattern-sanitizers:
+      - pattern: urllib.parse.urlparse(...)
+      - pattern: urlparse(...)
+      - pattern: ipaddress.ip_address(...)
+    pattern-sinks:
+      - pattern: requests.get($URL, ...)
+        focus-metavariable: $URL
+      - pattern: requests.post($URL, ...)
+        focus-metavariable: $URL
+      - pattern: requests.request($M, $URL, ...)
+        focus-metavariable: $URL
+      - pattern: httpx.get($URL, ...)
+        focus-metavariable: $URL
+      - pattern: httpx.post($URL, ...)
+        focus-metavariable: $URL
+      - pattern: urllib.request.urlopen($URL, ...)
+        focus-metavariable: $URL
+
+  - id: adv-py-taint-path-traversal
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Tainted web input reaches a filesystem read/write sink without canonical containment
+      verification (`Path.resolve().is_relative_to(BASE_DIR)`) or `secure_filename` (CWE-22).
+    metadata:
+      cwe: "CWE-22"
+      owasp: "A01:2021-Broken-Access-Control"
+      category: path-traversal
+      confidence: HIGH
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.args[...]
+      - pattern: request.form.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+    pattern-sanitizers:
+      - pattern: secure_filename(...)
+      - pattern: os.path.basename(...)
+      - pattern: Path($X).name
+    pattern-sinks:
+      - pattern: open($P, ...)
+        focus-metavariable: $P
+      - pattern: send_file($P, ...)
+        focus-metavariable: $P
+      - pattern: Path($P).read_text(...)
+        focus-metavariable: $P
+      - pattern: Path($P).read_bytes(...)
+        focus-metavariable: $P
+
+  - id: adv-py-taint-ssti-template
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Untrusted web input is compiled directly as a server-side template (CWE-1336 SSTI),
+      enabling remote code execution in the template engine.
+    metadata:
+      cwe: "CWE-1336"
+      owasp: "A03:2021-Injection"
+      category: ssti
+      confidence: HIGH
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.args[...]
+      - pattern: request.form.get(...)
+      - pattern: request.json[...]
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+    pattern-sinks:
+      - pattern: render_template_string($T, ...)
+        focus-metavariable: $T
+      - pattern: jinja2.Template($T, ...)
+        focus-metavariable: $T
+      - pattern: django.template.Template($T, ...)
+        focus-metavariable: $T
+
+  - id: adv-py-taint-cmd-injection
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Untrusted web input flows into OS shell command execution (CWE-78). Pass an explicit
+      argument list with `shell=False` and validate inputs against an allowlist.
+    metadata:
+      cwe: "CWE-78"
+      owasp: "A03:2021-Injection"
+      category: command-injection
+      confidence: HIGH
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.args[...]
+      - pattern: request.form.get(...)
+      - pattern: request.json[...]
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+    pattern-sanitizers:
+      - pattern: shlex.quote(...)
+      - pattern: int(...)
+    pattern-sinks:
+      - pattern: os.system($CMD)
+        focus-metavariable: $CMD
+      - pattern: os.popen($CMD, ...)
+        focus-metavariable: $CMD
+      - pattern: subprocess.run($CMD, ..., shell=True, ...)
+        focus-metavariable: $CMD
+      - pattern: subprocess.Popen($CMD, ..., shell=True, ...)
+        focus-metavariable: $CMD
+      - pattern: subprocess.check_output($CMD, ..., shell=True, ...)
+        focus-metavariable: $CMD
+
+  - id: adv-js-taint-prototype-pollution
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Untrusted request payload flows into deep-merge or dynamic nested property assignment
+      without blocking `__proto__`, `constructor`, and `prototype` keys (CWE-1321).
+    metadata:
+      cwe: "CWE-1321"
+      owasp: "A03:2021-Injection"
+      category: prototype-pollution
+      confidence: MEDIUM
+    pattern-sources:
+      - pattern: req.body
+      - pattern: req.query
+      - pattern: req.body.$K
+      - pattern: req.query.$K
+    pattern-sinks:
+      - pattern: _.merge($TARGET, $SRC)
+        focus-metavariable: $SRC
+      - pattern: lodash.merge($TARGET, $SRC)
+        focus-metavariable: $SRC
+      - pattern: $OBJ[$K1][$K2] = $VAL
+        focus-metavariable: $K1
+
+  - id: adv-js-taint-ssrf-fetch
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Untrusted request input flows into `fetch`/`axios` outbound HTTP call without hostname
+      allowlist or private-IP validation (CWE-918 SSRF).
+    metadata:
+      cwe: "CWE-918"
+      owasp: "A10:2021-Server-Side-Request-Forgery"
+      category: ssrf
+      confidence: HIGH
+    pattern-sources:
+      - pattern: req.query.$K
+      - pattern: req.body.$K
+      - pattern: req.params.$K
+    pattern-sanitizers:
+      - pattern: new URL(...)
+    pattern-sinks:
+      - pattern: fetch($URL, ...)
+        focus-metavariable: $URL
+      - pattern: axios.get($URL, ...)
+        focus-metavariable: $URL
+      - pattern: axios.post($URL, ...)
+        focus-metavariable: $URL
+
+  - id: adv-js-taint-open-redirect
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Untrusted request parameter flows directly into `res.redirect()` without enforcing a
+      safe relative path or explicit origin allowlist (CWE-601 Open Redirect).
+    metadata:
+      cwe: "CWE-601"
+      owasp: "A01:2021-Broken-Access-Control"
+      category: open-redirect
+      confidence: HIGH
+    pattern-sources:
+      - pattern: req.query.$K
+      - pattern: req.body.$K
+      - pattern: req.params.$K
+    pattern-sinks:
+      - pattern: res.redirect($URL)
+        focus-metavariable: $URL
+      - pattern: res.redirect($CODE, $URL)
+        focus-metavariable: $URL
+
+  - id: adv-go-taint-ssrf
+    mode: taint
+    languages: [go]
+    severity: ERROR
+    message: >-
+      Untrusted HTTP request input flows into Go outbound `http.Get`/`http.NewRequest`
+      without scheme, host allowlist, and private-IP validation (CWE-918 SSRF).
+    metadata:
+      cwe: "CWE-918"
+      owasp: "A10:2021-Server-Side-Request-Forgery"
+      category: ssrf
+      confidence: HIGH
+    pattern-sources:
+      - pattern: $R.URL.Query().Get(...)
+      - pattern: $R.FormValue(...)
+    pattern-sanitizers:
+      - pattern: url.Parse(...)
+    pattern-sinks:
+      - pattern: http.Get($URL)
+        focus-metavariable: $URL
+      - pattern: http.NewRequest($M, $URL, ...)
+        focus-metavariable: $URL
+      - pattern: http.NewRequestWithContext($CTX, $M, $URL, ...)
+        focus-metavariable: $URL
+
+  - id: adv-go-taint-path-traversal
+    mode: taint
+    languages: [go]
+    severity: ERROR
+    message: >-
+      Untrusted HTTP input reaches `os.ReadFile`/`os.Open` without `filepath.Base` or
+      canonical directory containment checks (CWE-22 Path Traversal).
+    metadata:
+      cwe: "CWE-22"
+      owasp: "A01:2021-Broken-Access-Control"
+      category: path-traversal
+      confidence: HIGH
+    pattern-sources:
+      - pattern: $R.URL.Query().Get(...)
+      - pattern: $R.FormValue(...)
+    pattern-sanitizers:
+      - pattern: filepath.Base(...)
+      - pattern: filepath.Clean(...)
+    pattern-sinks:
+      - pattern: os.ReadFile($P)
+        focus-metavariable: $P
+      - pattern: os.Open($P)
+        focus-metavariable: $P
+      - pattern: ioutil.ReadFile($P)
+        focus-metavariable: $P
