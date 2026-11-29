@@ -2103,6 +2103,97 @@ class TestPreflightAndExport(unittest.TestCase):
                 ]
                 self.assertEqual(len(sqli_hits), 1)
 
+    def test_repo_aware_scanner_and_semgrep_pack_routing(self) -> None:
+        import shutil
+        from sec_audit.static_preflight import _select_semgrep_configs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            # 1. Pure Python MCP server (no IaC, no dependencies, no mobile, no Java/Kotlin)
+            mcp_repo = tmp_path / "pure_mcp"
+            mcp_repo.mkdir()
+            (mcp_repo / "server.py").write_text(
+                "from fastmcp import FastMCP\n"
+                "mcp = FastMCP('calc')\n"
+                "@mcp.tool()\n"
+                "def ping() -> str:\n"
+                "    return 'pong'\n",
+                encoding="utf-8",
+            )
+            board = AuditBlackboard(tmp_path / "routing_mcp.db")
+            run = board.create_run(mcp_repo, run_id="run-route-mcp")
+            pre = run_static_preflight(
+                board,
+                run.run_id,
+                mcp_repo,
+                enable_external_scanners=True,
+                enable_iac_scanners=True,
+                enable_sca_scanners=True,
+            )
+            self.assertEqual(pre.external_scanners["ai_mcp_sast"]["status"], "ok")
+            self.assertEqual(pre.external_scanners["trivy_iac"]["status"], "skipped")
+            self.assertEqual(pre.external_scanners["checkov_iac"]["status"], "skipped")
+            self.assertEqual(pre.external_scanners["trivy_sca"]["status"], "skipped")
+            self.assertEqual(pre.external_scanners["osv_sca"]["status"], "skipped")
+            if shutil.which("semgrep"):
+                sg = pre.external_scanners["semgrep"]
+                self.assertEqual(sg["status"], "ok")
+                self.assertIn("mcp_agentic_rugpull.yml", sg["selected_configs"])
+                self.assertIn("semgrep_ai", sg["selected_configs"])
+                self.assertIn("mobile_ios_android.yml", sg["skipped_configs"])
+                self.assertIn("jvm_java_kotlin.yml", sg["skipped_configs"])
+                self.assertIn("cloud_k8s_cicd.yml", sg["skipped_configs"])
+
+            # 2. Pure non-AI Java backend (no Android, no IaC, no AI/MCP)
+            java_repo = tmp_path / "pure_java"
+            java_repo.mkdir()
+            (java_repo / "App.java").write_text(
+                "import javax.crypto.Cipher;\n"
+                "public class App { void f() throws Exception { Cipher.getInstance(\"AES\"); } }\n",
+                encoding="utf-8",
+            )
+            jboard = AuditBlackboard(tmp_path / "routing_java.db")
+            jrun = jboard.create_run(java_repo, run_id="run-route-java")
+            jpre = run_static_preflight(
+                jboard,
+                jrun.run_id,
+                java_repo,
+                enable_external_scanners=True,
+                enable_iac_scanners=True,
+                enable_sca_scanners=True,
+            )
+            self.assertEqual(jpre.external_scanners["ai_mcp_sast"]["status"], "skipped")
+            self.assertEqual(jpre.external_scanners["bandit"]["status"], "skipped")
+            self.assertEqual(jpre.external_scanners["trivy_iac"]["status"], "skipped")
+            self.assertEqual(jpre.external_scanners["checkov_iac"]["status"], "skipped")
+            self.assertEqual(jpre.external_scanners["trivy_sca"]["status"], "skipped")
+            self.assertEqual(jpre.external_scanners["osv_sca"]["status"], "skipped")
+            if shutil.which("semgrep"):
+                jsg = jpre.external_scanners["semgrep"]
+                self.assertEqual(jsg["status"], "ok")
+                self.assertIn("jvm_java_kotlin.yml", jsg["selected_configs"])
+                self.assertIn("mobile_ios_android.yml", jsg["skipped_configs"])
+                self.assertIn("mcp_agentic_rugpull.yml", jsg["skipped_configs"])
+                self.assertIn("semgrep_ai", jsg["skipped_configs"])
+
+            # Direct unit check of _select_semgrep_configs for an iOS Swift repo
+            sel_ios, skip_ios = _select_semgrep_configs(
+                {
+                    "has_web_taint_langs": False,
+                    "has_jvm": False,
+                    "has_pqc_langs": False,
+                    "has_iac": False,
+                    "has_cicd": False,
+                    "has_mobile_ios_android": True,
+                    "has_ai_mcp": False,
+                }
+            )
+            sel_names = [Path(p).name for p in sel_ios]
+            self.assertIn("mobile_ios_android.yml", sel_names)
+            self.assertIn("taint_injection_ssrf.yml", skip_ios)
+            self.assertIn("mcp_agentic_rugpull.yml", skip_ios)
+
 
 if __name__ == "__main__":
     unittest.main()

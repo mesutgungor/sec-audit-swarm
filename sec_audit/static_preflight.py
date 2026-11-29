@@ -670,25 +670,222 @@ def _run_bandit(
     return parsed, {"status": "ok", "binary": binary, "raw_findings": len(parsed)}
 
 
+def _detect_repo_capabilities(
+    indexed_entries: list[tuple[Path, str, str, str, list[str]]],
+    files_by_lang: dict[str, list[str]],
+) -> dict[str, bool]:
+    """Inspect indexed repository files once so scanners and Semgrep packs only run when relevant."""
+    langs = {lang for lang, paths in files_by_lang.items() if paths}
+    has_python = "python" in langs
+    has_web_taint_langs = bool(langs & {"python", "javascript", "typescript", "go"})
+    has_jvm = bool(langs & {"java", "kotlin"})
+    has_pqc_langs = bool(langs & {"python", "javascript", "typescript", "go", "java"})
+
+    has_iac = False
+    has_cicd = False
+    has_dependencies = False
+    has_mobile_ios_android = "swift" in langs
+    has_ai_mcp = False
+
+    ai_mcp_markers = (
+        "FastMCP",
+        "@mcp.tool",
+        "@server.tool",
+        "@modelcontextprotocol",
+        "mcpServers",
+        "tools/call",
+        "MCP_PROTOCOL_VERSION",
+        "openai",
+        "anthropic",
+        "google.genai",
+        "google.generativeai",
+        "langchain",
+        "langgraph",
+        "crewai",
+        "autogen",
+        "llama_index",
+        "chromadb",
+        "pinecone",
+        "qdrant",
+        "torch.load",
+        "from_pretrained",
+        "trust_remote_code",
+        "huggingface",
+        "cohere",
+        "mistral",
+        "ShellTool",
+        "PythonREPLTool",
+        "allow_dangerous_code",
+    )
+    ai_mcp_filenames = {
+        "mcp.json",
+        "mcp_config.json",
+        "claude_desktop_config.json",
+        ".mcp.json",
+        "hooks.json",
+        "skill.md",
+        "agents.md",
+        "claude.md",
+        "gemini.md",
+        ".cursorrules",
+        ".windsurfrules",
+    }
+
+    for path, rel, name_lower, lang, lines in indexed_entries:
+        suf = path.suffix.lower()
+
+        # IaC & containers
+        if suf in IAC_SUFFIXES or "dockerfile" in name_lower or (
+            "compose" in name_lower and suf in {".yml", ".yaml"}
+        ) or name_lower in {"chart.yaml", "serverless.yml", "serverless.yaml"}:
+            has_iac = True
+
+        # CI/CD workflows
+        if (
+            (rel.startswith(".github/workflows/") and suf in {".yml", ".yaml"})
+            or name_lower in {".gitlab-ci.yml", "jenkinsfile", "azure-pipelines.yml"}
+            or rel == ".circleci/config.yml"
+        ):
+            has_cicd = True
+
+        # Dependency manifests & lockfiles
+        if (
+            name_lower in DEPENDENCY_FILENAMES
+            or (name_lower.startswith("requirements") and suf == ".txt")
+            or name_lower in {"uv.lock", "Pipfile", "pipfile", "pipfile.lock"}
+            or suf in {".csproj", ".gemspec"}
+        ):
+            has_dependencies = True
+
+        # Mobile (iOS / Android) manifests & files
+        if suf in {".swift", ".plist"} or name_lower in {
+            "androidmanifest.xml",
+            "network_security_config.xml",
+            "podfile",
+            "package.swift",
+        }:
+            has_mobile_ios_android = True
+
+        # AI / MCP config or instruction files
+        if name_lower in ai_mcp_filenames:
+            has_ai_mcp = True
+
+        # Content-level detection (only scan when a relevant flag is not yet True)
+        if not has_iac and suf in {".yml", ".yaml", ".json"}:
+            head_text = "\n".join(lines[:60])
+            if ("apiVersion:" in head_text and "kind:" in head_text) or "AWSTemplateFormatVersion" in head_text:
+                has_iac = True
+
+        if not has_mobile_ios_android and lang in {"java", "kotlin"}:
+            body_head = "\n".join(lines[:120])
+            if any(tok in body_head for tok in ("import android.", "import androidx.", "WebView", "PendingIntent", "MODE_WORLD_READABLE")):
+                has_mobile_ios_android = True
+
+        if not has_ai_mcp and suf in {".py", ".js", ".ts", ".mjs", ".cjs", ".go", ".java", ".json", ".yml", ".yaml"}:
+            sample_text = "\n".join(lines[:200])
+            if any(marker in sample_text for marker in ai_mcp_markers):
+                has_ai_mcp = True
+
+    return {
+        "has_python": has_python,
+        "has_web_taint_langs": has_web_taint_langs,
+        "has_jvm": has_jvm,
+        "has_pqc_langs": has_pqc_langs,
+        "has_iac": has_iac,
+        "has_cicd": has_cicd,
+        "has_dependencies": has_dependencies,
+        "has_mobile_ios_android": has_mobile_ios_android,
+        "has_ai_mcp": has_ai_mcp,
+    }
+
+
+def _select_semgrep_configs(
+    repo_caps: dict[str, bool] | None,
+) -> tuple[list[str], dict[str, str]]:
+    """Select only the Semgrep rule packs relevant to the repository's detected stack."""
+    selected: list[str] = []
+    skipped: dict[str, str] = {}
+
+    if DEFAULT_SEMGREP_RULES.exists():
+        selected.append(str(DEFAULT_SEMGREP_RULES))
+
+    if repo_caps is None:
+        if DEFAULT_SEMGREP_ADVANCED_RULES.exists():
+            selected.append(str(DEFAULT_SEMGREP_ADVANCED_RULES))
+        if DEFAULT_SEMGREP_PQC_RULES.exists():
+            selected.append(str(DEFAULT_SEMGREP_PQC_RULES))
+        if DEFAULT_SEMGREP_AI_RULES.exists():
+            selected.append(str(DEFAULT_SEMGREP_AI_RULES))
+        return selected, skipped
+
+    pack_rules: list[tuple[Path, bool, str]] = [
+        (
+            DEFAULT_SEMGREP_ADVANCED_RULES / "taint_injection_ssrf.yml",
+            repo_caps.get("has_web_taint_langs", False),
+            "no Python/JS/TS/Go files indexed",
+        ),
+        (
+            DEFAULT_SEMGREP_ADVANCED_RULES / "auth_jwt_crypto.yml",
+            repo_caps.get("has_web_taint_langs", False),
+            "no Python/JS/TS/Go files indexed",
+        ),
+        (
+            DEFAULT_SEMGREP_ADVANCED_RULES / "cloud_k8s_cicd.yml",
+            repo_caps.get("has_iac", False) or repo_caps.get("has_cicd", False),
+            "no IaC, container, Kubernetes, or CI/CD files indexed",
+        ),
+        (
+            DEFAULT_SEMGREP_ADVANCED_RULES / "mobile_ios_android.yml",
+            repo_caps.get("has_mobile_ios_android", False),
+            "no iOS (Swift/Info.plist) or Android files detected",
+        ),
+        (
+            DEFAULT_SEMGREP_ADVANCED_RULES / "jvm_java_kotlin.yml",
+            repo_caps.get("has_jvm", False),
+            "no Java or Kotlin files indexed",
+        ),
+        (
+            DEFAULT_SEMGREP_ADVANCED_RULES / "mcp_agentic_rugpull.yml",
+            repo_caps.get("has_ai_mcp", False),
+            "no AI, LLM, or MCP components detected",
+        ),
+        (
+            DEFAULT_SEMGREP_PQC_RULES,
+            repo_caps.get("has_pqc_langs", False),
+            "no PQC-scanned source languages indexed",
+        ),
+        (
+            DEFAULT_SEMGREP_AI_RULES,
+            repo_caps.get("has_ai_mcp", False),
+            "no AI, LLM, or MCP components detected",
+        ),
+    ]
+
+    for path, should_run, skip_reason in pack_rules:
+        if not path.exists():
+            continue
+        if should_run:
+            selected.append(str(path))
+        else:
+            skipped[path.name] = skip_reason
+
+    return selected, skipped
+
+
 def _run_semgrep(
     root: Path,
     lines_by_rel: dict[str, list[str]],
     configs: list[str] | None = None,
+    repo_caps: dict[str, bool] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     binary = shutil.which("semgrep")
     if not binary:
         return [], {"status": "skipped", "reason": "semgrep binary not found on PATH"}
 
     effective_configs = list(configs) if configs else []
+    skipped_configs: dict[str, str] = {}
     if not effective_configs:
-        if DEFAULT_SEMGREP_RULES.exists():
-            effective_configs.append(str(DEFAULT_SEMGREP_RULES))
-        if DEFAULT_SEMGREP_ADVANCED_RULES.exists():
-            effective_configs.append(str(DEFAULT_SEMGREP_ADVANCED_RULES))
-        if DEFAULT_SEMGREP_PQC_RULES.exists():
-            effective_configs.append(str(DEFAULT_SEMGREP_PQC_RULES))
-        if DEFAULT_SEMGREP_AI_RULES.exists():
-            effective_configs.append(str(DEFAULT_SEMGREP_AI_RULES))
+        effective_configs, skipped_configs = _select_semgrep_configs(repo_caps)
         if not effective_configs:
             return [], {"status": "skipped", "reason": "no Semgrep rule config available"}
 
@@ -765,13 +962,17 @@ def _run_semgrep(
         "status": "ok",
         "binary": binary,
         "configs": effective_configs,
+        "selected_configs": [Path(c).name for c in effective_configs],
+        "skipped_configs": skipped_configs,
         "raw_findings": len(parsed),
     }
 
 
 def _run_trivy_iac(
-    root: Path, lines_by_rel: dict[str, list[str]]
+    root: Path, lines_by_rel: dict[str, list[str]], has_iac: bool = True
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if not has_iac:
+        return [], {"status": "skipped", "reason": "no IaC, container, or Kubernetes files indexed"}
     binary = shutil.which("trivy")
     if not binary:
         return [], {"status": "skipped", "reason": "trivy binary not found on PATH"}
@@ -884,8 +1085,10 @@ def _run_trivy_iac(
 
 
 def _run_checkov_iac(
-    root: Path, lines_by_rel: dict[str, list[str]]
+    root: Path, lines_by_rel: dict[str, list[str]], has_iac_or_cicd: bool = True
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if not has_iac_or_cicd:
+        return [], {"status": "skipped", "reason": "no IaC, container, Kubernetes, or CI workflow files indexed"}
     binary = shutil.which("checkov")
     if not binary:
         return [], {"status": "skipped", "reason": "checkov binary not found on PATH"}
@@ -1031,7 +1234,10 @@ def _run_trivy_sca(
     root: Path,
     lines_by_rel: dict[str, list[str]],
     call_graph: RepoCallGraphIndex | None = None,
+    has_dependencies: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if not has_dependencies:
+        return [], {"status": "skipped", "reason": "no dependency manifests or lockfiles indexed"}
     binary = shutil.which("trivy")
     if not binary:
         return [], {"status": "skipped", "reason": "trivy binary not found on PATH"}
@@ -1146,7 +1352,10 @@ def _run_osv_sca(
     root: Path,
     lines_by_rel: dict[str, list[str]],
     call_graph: RepoCallGraphIndex | None = None,
+    has_dependencies: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if not has_dependencies:
+        return [], {"status": "skipped", "reason": "no dependency manifests or lockfiles indexed"}
     binary = shutil.which("osv-scanner")
     if not binary:
         return [], {"status": "skipped", "reason": "osv-scanner binary not found on PATH"}
@@ -1452,13 +1661,21 @@ def run_static_preflight(
         b_meta["new_candidates_added"] = b_added
         result.external_scanners[builtin_name] = b_meta
 
+    # Analyze detected repository capabilities so scanners & Semgrep packs only activate when relevant
+    repo_caps = _detect_repo_capabilities(indexed_entries, files_by_lang)
+
     # Optional local SAST, IaC & SCA scanners (Bandit, Ruff, Semgrep, Gosec, Cppcheck, ShellCheck, Gitleaks, Brakeman, Trivy, Checkov, OSV-Scanner)
     if enable_external_scanners:
         scanners: list[tuple[str, Any]] = [
-            ("ai_mcp_sast", lambda: run_ai_mcp_sast(root, lines_by_rel)),
+            (
+                "ai_mcp_sast",
+                (lambda: run_ai_mcp_sast(root, lines_by_rel))
+                if repo_caps["has_ai_mcp"]
+                else (lambda: ([], {"status": "skipped", "reason": "no AI, LLM, or MCP components detected"})),
+            ),
             ("bandit", lambda: _run_bandit(root, lines_by_rel, has_python)),
             ("ruff", lambda: run_ruff_sast(root, lines_by_rel, files_by_lang, IGNORED_DIRS)),
-            ("semgrep", lambda: _run_semgrep(root, lines_by_rel, semgrep_configs)),
+            ("semgrep", lambda: _run_semgrep(root, lines_by_rel, semgrep_configs, repo_caps=repo_caps)),
             ("gosec", lambda: run_gosec(root, lines_by_rel, files_by_lang, IGNORED_DIRS)),
             ("cppcheck", lambda: run_cppcheck(root, lines_by_rel, files_by_lang, IGNORED_DIRS)),
             ("shellcheck", lambda: run_shellcheck(root, lines_by_rel, files_by_lang, IGNORED_DIRS)),
@@ -1468,8 +1685,15 @@ def run_static_preflight(
         if enable_iac_scanners:
             scanners.extend(
                 [
-                    ("trivy_iac", lambda: _run_trivy_iac(root, lines_by_rel)),
-                    ("checkov_iac", lambda: _run_checkov_iac(root, lines_by_rel)),
+                    ("trivy_iac", lambda: _run_trivy_iac(root, lines_by_rel, has_iac=repo_caps["has_iac"])),
+                    (
+                        "checkov_iac",
+                        lambda: _run_checkov_iac(
+                            root,
+                            lines_by_rel,
+                            has_iac_or_cicd=repo_caps["has_iac"] or repo_caps["has_cicd"],
+                        ),
+                    ),
                 ]
             )
         else:
@@ -1477,11 +1701,21 @@ def run_static_preflight(
             result.external_scanners["checkov_iac"] = {"status": "disabled"}
 
         if enable_sca_scanners:
-            call_graph = RepoCallGraphIndex(root)
+            call_graph = RepoCallGraphIndex(root) if repo_caps["has_dependencies"] else None
             scanners.extend(
                 [
-                    ("trivy_sca", lambda: _run_trivy_sca(root, lines_by_rel, call_graph)),
-                    ("osv_sca", lambda: _run_osv_sca(root, lines_by_rel, call_graph)),
+                    (
+                        "trivy_sca",
+                        lambda: _run_trivy_sca(
+                            root, lines_by_rel, call_graph, has_dependencies=repo_caps["has_dependencies"]
+                        ),
+                    ),
+                    (
+                        "osv_sca",
+                        lambda: _run_osv_sca(
+                            root, lines_by_rel, call_graph, has_dependencies=repo_caps["has_dependencies"]
+                        ),
+                    ),
                 ]
             )
         else:
