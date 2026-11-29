@@ -55,7 +55,7 @@
   <rect x="592" y="72" width="4" height="68" rx="2" fill="#64748b"/>
   <text x="608" y="95" class="sans" font-size="13.2" font-weight="700" fill="#f8fafc">3 Ways to Run</text>
   <text x="608" y="114.0" class="sans" font-size="11.2" fill="#94a3b8">Python CLI (sec-audit-swarm)  ·  Antigravity Plugin (/defensive-audit-swarm)</text>
-  <text x="608" y="130.5" class="sans" font-size="11.2" fill="#94a3b8">Zero-Dependency Stdio MCP Server (12 defensive JSON-RPC tools)</text>
+  <text x="608" y="130.5" class="sans" font-size="11.2" fill="#94a3b8">Zero-Dependency Stdio MCP Server (13 defensive JSON-RPC tools)</text>
   <line x1="300" y1="140" x2="300" y2="165" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrowSlate)"/>
   <line x1="860" y1="140" x2="860" y2="165" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrowSlate)"/>
   <rect x="32" y="170" width="1096" height="128" rx="14" fill="#0c172c" stroke="#1e40af" stroke-width="1.4"/>

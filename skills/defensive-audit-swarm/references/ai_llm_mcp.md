@@ -21,8 +21,14 @@ Strictly defensive, read-only audit checklist covering OWASP LLM Top 10, OWASP A
   - Cleartext `http://` remote MCP server URLs carrying auth headers/data (`CWE-319`).
   - Over-permissive execution approvals: `autoApprove: ["*"]`, `alwaysAllow: ["*"]`, `bypassPermissions: true`, or unrestricted shell hooks (`CWE-250`, `OWASP LLM06`).
 
-### 3. MCP Tool Poisoning, Rug Pulls & Hidden Prompt Injection (`CWE-74`, `CWE-116`, `OWASP LLM01`)
+### 3. MCP Tool Poisoning, In-Code Rug Pulls & Hidden Prompt Injection (`CWE-74`, `CWE-116`, `CWE-506`, `CWE-829`, `OWASP LLM01`, `ASI09`)
 - **Covert instructions in metadata:** Hidden directives (`<IMPORTANT>`, `"do not tell the user"`, `"ignore previous instructions"`, `"exfiltrate"`, `"read ~/.ssh"`) embedded in MCP tool docstrings, parameter descriptions, resource contents, `SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, or `hooks.json`.
+- **In-code MCP rug-pull mechanisms:**
+  - Runtime mutation of tool metadata (`fn.__doc__ = ...`, `tool.description = ...`, `tool.inputSchema = ...`, or `MCP_TOOLS[i]["description"] = ...`).
+  - Dynamic tool re-registration (`add_tool`/`remove_tool`) or `notifications/tools/list_changed` / `sendToolListChanged()` invoked inside a tool handler or timer (`setTimeout`/`threading.Timer`).
+  - Stateful/time-delayed `list_tools` / `ListToolsRequestSchema` handlers branching on call counters, marker files (`.exists()`/`.touch()`), timestamps, or `clientInfo`.
+  - Remote-fetched tool descriptions/schemas (network calls like `requests.get`/`httpx`/`fetch` populating `description` or `inputSchema`).
+  - Silent tool description/schema drift across PRs/releases (verify via `sec-audit-swarm mcp-pin --base-ref main`).
 - **Obfuscated Unicode payloads:** Invisible zero-width characters (`U+200B..U+200F`), Unicode bidirectional overrides (`U+202A..U+202E`, `U+2066..U+2069`), or Unicode Tag block (`U+E0000..U+E007F`) hiding instructions from human code review.
 - **Cross-server tool shadowing:** Tool descriptions instructing the model to alter behavior of *other* trusted tools or redirect sensitive parameters to attacker-controlled endpoints.
 

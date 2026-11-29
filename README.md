@@ -45,7 +45,7 @@ sequenceDiagram
 
 - **Deterministic Polyglot Preflight (Offline):** Orchestrates built-in Python AST / Dockerfile / Compose / Secret / **PQC Readiness** analyzers alongside local `semgrep` (**33** baseline + **5** PQC + **132** vendored AI/MCP rules), `bandit`, `ruff`, `gosec`, `cppcheck`, `shellcheck`, `gitleaks`, `trivy` (IaC + SCA), `checkov`, `osv-scanner`, `zizmor`, and optional `cbomkit-theia`.
 - **Post-Quantum Cryptography (PQC) Readiness & CycloneDX 1.6 CBOM:** Inventories Shor-vulnerable asymmetric crypto (RSA, ECDSA/ECDH, Ed25519/X25519, DSA/DH, JWT `RS*`/`ES*`/`EdDSA`, classical TLS/SSH KEX), Grover-weakened symmetric ciphers (`AES-128`, `3DES`), and NIST PQC primitives (**ML-KEM / FIPS 203**, **ML-DSA / FIPS 204**, **SLH-DSA / FIPS 205**, hybrid `X25519MLKEM768`), exporting `cbom.cdx.json` and `pqc_readiness.md`.
-- **AI, LLM & MCP Server Security Scanner:** Dedicated AST and config checks for MCP tool command injection, SSRF, path traversal, tool poisoning, unpinned `npx`/`uvx`, plaintext `mcp.json` secrets, wildcard `autoApprove`, unsafe ML deserialization (`torch.load`), and hidden Unicode directives.
+- **AI, LLM & MCP Server Security + Rug-Pull Scanner:** Dedicated Python AST, JS/TS, and config checks for MCP tool command injection, SSRF, path traversal, tool poisoning, **in-code MCP rug pulls** (runtime `__doc__`/`.description`/`inputSchema` mutation, dynamic `add_tool`/`send_tool_list_changed`, stateful/time-delayed `list_tools`, remote-fetched descriptions), **static MCP tool-schema SHA-256 pinning & Git drift detection (`mcp-pin`)**, unpinned `npx`/`uvx`, plaintext `mcp.json` secrets, wildcard `autoApprove`, unsafe ML deserialization (`torch.load`), and hidden Unicode directives.
 - **SCA Static Call-Graph Reachability:** Classifies dependency CVEs as `reachable_direct`, `imported_only`, or `transitive_or_unused` across Python, JS/TS, and Go.
 - **Semantic File Grouping & Coverage Ledger:** Groups coupled files into token-bounded domain bundles (`G-XXX`) and tracks per-unit audit completion (`audited`, `not_applicable`, `pending`, `stale_needs_revalidation`) with SHA-256 additive `--resume-from` support.
 - **SQLite-Enforced Separation of Duties & 3-State Verdicts:** SQLite WAL blackboard (`blackboard.db`) + append-only `audit_log.jsonl` enforces `verifier_worker != author_worker` and immutable worker roles (`auditor` vs. `verifier` vs. `coordinator`) via **database-level `CHECK` constraints and triggers**, separates `vulnerability` vs. defense-in-depth `hardening_note`, and forces `needs_validation` items to `severity: unassigned` + explicit `unresolved_question` (exported to `NEEDS-VALIDATION.md`).
@@ -55,7 +55,7 @@ sequenceDiagram
 - **Closed-Loop Non-Destructive Remediation:** Generates unified `.diff` patches + defensive regression unit tests and verifies them inside ephemeral temporary Git worktrees without ever modifying the target repository.
 - **STRIDE + Conditional Agentic AI / MCP Threat Modeling:** Automatically fingerprints repository architecture, maps verified findings across **STRIDE** (`S`/`T`/`R`/`I`/`D`/`E`) with vulnerability-weighted posture scoring, and automatically activates **CSA MAESTRO (7-Layer)**, **OWASP Agentic AI (ASI01–ASI10)**, **MITRE ATLAS**, and **NIST AI RMF 1.0** whenever an Agentic AI app or MCP server/client is detected (`threat-model` CLI & `sec_audit_threat_model` MCP tool).
 - **Audit-Grade Exports:** Emits `report.sarif` (SARIF 2.1.0), `report.md`, `NEEDS-VALIDATION.md`, `findings.json`, `coverage-ledger.json`, `validation_report.json`, `custom_semgrep_rules.yml`, `threat_model_and_compliance.md` (STRIDE + conditional CSA MAESTRO/OWASP Agentic/MITRE ATLAS + 6-framework compliance matrix), `sbom.cdx.json` (CycloneDX SBOM), `cbom.cdx.json` (CycloneDX 1.6 CBOM), and `pqc_readiness.md`.
-- **Zero-Dependency Stdio MCP Server:** Exposes 12 defensive tools over JSON-RPC 2.0 (`sec-audit-swarm mcp-server`) for Antigravity, Claude Code, Cursor, VS Code, or any MCP client.
+- **Zero-Dependency Stdio MCP Server:** Exposes 13 defensive tools over JSON-RPC 2.0 (`sec-audit-swarm mcp-server`) for Antigravity, Claude Code, Cursor, VS Code, or any MCP client.
 
 ---
 
@@ -104,9 +104,10 @@ sec-audit-swarm verify-finding F-001 --db audit_state/blackboard.db \
 sec-audit-swarm validate-run --db audit_state/blackboard.db
 sec-audit-swarm export --db audit_state/blackboard.db --out audit_state
 
-# 6. Run standalone PQC readiness (CBOM 1.6) & STRIDE/MAESTRO threat modeling
+# 6. Run standalone PQC readiness (CBOM 1.6), STRIDE/MAESTRO threat model & MCP rug-pull schema pin
 sec-audit-swarm pqc-check /path/to/repo --out audit_state
 sec-audit-swarm threat-model --db audit_state/blackboard.db --out audit_state
+sec-audit-swarm mcp-pin /path/to/repo --base-ref main --fail-on-drift
 
 # 7. Export diff-anchored GitHub/GitLab PR review & evaluate CI policy gate
 sec-audit-swarm pr-review --db audit_state/blackboard.db --base-ref main --out audit_state
@@ -136,7 +137,7 @@ Add `sec-audit-swarm` to your MCP client configuration:
   }
 }
 ```
-Exposed MCP tools: `sec_audit_scan`, `sec_audit_pqc_check`, `sec_audit_threat_model`, `sec_audit_rules_check`, `sec_audit_group_files`, `sec_audit_reachability`, `sec_audit_list_findings`, `sec_audit_coverage_ledger`, `sec_audit_validate_run`, `sec_audit_pr_review`, `sec_audit_export`, and `sec_audit_gate`.
+Exposed MCP tools: `sec_audit_scan`, `sec_audit_pqc_check`, `sec_audit_threat_model`, `sec_audit_mcp_pin`, `sec_audit_rules_check`, `sec_audit_group_files`, `sec_audit_reachability`, `sec_audit_list_findings`, `sec_audit_coverage_ledger`, `sec_audit_validate_run`, `sec_audit_pr_review`, `sec_audit_export`, and `sec_audit_gate`.
 
 ### 4. Incremental PR Mode, Additive Resume & Repo Policy
 - **Git-diff PR scoping:** `sec-audit-swarm init /path/to/repo --since main`

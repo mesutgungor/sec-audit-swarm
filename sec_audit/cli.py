@@ -7,6 +7,11 @@ import json
 import sys
 from pathlib import Path
 
+from sec_audit.ai_mcp_sast import (
+    diff_mcp_tool_manifests,
+    extract_mcp_tool_manifest,
+    extract_mcp_tool_manifest_at_git_ref,
+)
 from sec_audit.blackboard import AuditBlackboard
 from sec_audit.compliance_threat_model import (
     analyze_threat_model,
@@ -384,6 +389,36 @@ def cmd_threat_model(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp_pin(args: argparse.Namespace) -> int:
+    target = Path(args.target_dir).resolve()
+    if not target.exists() or not target.is_dir():
+        print(f"Error: target directory does not exist: {target}", file=sys.stderr)
+        return 2
+    current = extract_mcp_tool_manifest(target)
+    if args.write_lockfile:
+        lock_out = Path(args.write_lockfile).resolve()
+        lock_out.parent.mkdir(parents=True, exist_ok=True)
+        lock_out.write_text(json.dumps(current, indent=2), encoding="utf-8")
+        print(json.dumps({"lockfile_written": str(lock_out), **current}, indent=2))
+        return 0
+    if args.lockfile:
+        lock_path = Path(args.lockfile).resolve()
+        if not lock_path.is_file():
+            print(f"Error: lockfile does not exist: {lock_path}", file=sys.stderr)
+            return 2
+        baseline = json.loads(lock_path.read_text(encoding="utf-8"))
+        diff = diff_mcp_tool_manifests(baseline, current)
+        print(json.dumps({"mode": "lockfile", "lockfile": str(lock_path), **diff}, indent=2))
+        return 1 if (args.fail_on_drift and diff["drift_detected"]) else 0
+    if args.base_ref:
+        baseline = extract_mcp_tool_manifest_at_git_ref(target, args.base_ref)
+        diff = diff_mcp_tool_manifests(baseline, current)
+        print(json.dumps({"mode": "git_ref", "base_ref": args.base_ref, **diff}, indent=2))
+        return 1 if (args.fail_on_drift and diff["drift_detected"]) else 0
+    print(json.dumps(current, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python3 -m sec_audit",
@@ -575,6 +610,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_tm.add_argument("--out", default=None, help="Optional output directory to write threat_model_and_compliance.md")
     p_tm.add_argument("--force-ai-tm", action="store_true", help="Include CSA MAESTRO / OWASP Agentic / MITRE ATLAS even if no AI/MCP surface is auto-detected")
     p_tm.set_defaults(func=cmd_threat_model)
+
+    p_pin = sub.add_parser("mcp-pin", parents=[common], help="Extract SHA-256 fingerprints of MCP tool schemas and detect silent rug-pull drift against a lockfile or git ref")
+    p_pin.add_argument("target_dir", help="Local repository root directory")
+    p_pin.add_argument("--write-lockfile", default=None, help="Write canonical MCP tool schema lockfile JSON")
+    p_pin.add_argument("--lockfile", default=None, help="Verify current MCP tool schemas against an existing lockfile JSON")
+    p_pin.add_argument("--base-ref", default=None, help="Diff current MCP tool schemas against a historical git ref (e.g., main, HEAD~1)")
+    p_pin.add_argument("--fail-on-drift", action="store_true", help="Exit 1 if any MCP tool description or schema drifted")
+    p_pin.set_defaults(func=cmd_mcp_pin)
 
     return parser
 

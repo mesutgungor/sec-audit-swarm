@@ -18,6 +18,11 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from sec_audit import __version__
+from sec_audit.ai_mcp_sast import (
+    diff_mcp_tool_manifests,
+    extract_mcp_tool_manifest,
+    extract_mcp_tool_manifest_at_git_ref,
+)
 from sec_audit.blackboard import AuditBlackboard
 from sec_audit.compliance_threat_model import (
     analyze_threat_model,
@@ -250,6 +255,22 @@ MCP_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "sec_audit_mcp_pin",
+        "description": (
+            "Extract canonical SHA-256 fingerprints of static MCP tool descriptions and input schemas in a "
+            "repository and detect silent rug-pull drift against a baseline lockfile or git ref."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target_dir": {"type": "string", "description": "Repository root directory"},
+                "lockfile": {"type": "string", "description": "Optional baseline lockfile JSON path to diff against"},
+                "base_ref": {"type": "string", "description": "Optional git ref (e.g. main, HEAD~1) to diff against"},
+            },
+            "required": ["target_dir"],
+        },
+    },
 ]
 
 
@@ -442,6 +463,25 @@ class SecAuditMcpServer:
                 )
                 report["markdown_path"] = str(md_path)
             return report
+
+        if name == "sec_audit_mcp_pin":
+            target_raw = args.get("target_dir")
+            if not target_raw:
+                raise ValueError("`target_dir` is required")
+            target = Path(str(target_raw)).resolve()
+            if not target.is_dir():
+                raise ValueError(f"Target directory does not exist: {target}")
+            current = extract_mcp_tool_manifest(target)
+            if args.get("lockfile"):
+                lock_path = Path(str(args["lockfile"])).resolve()
+                if not lock_path.is_file():
+                    raise ValueError(f"Lockfile does not exist: {lock_path}")
+                baseline = json.loads(lock_path.read_text(encoding="utf-8"))
+                return {"mode": "lockfile", **diff_mcp_tool_manifests(baseline, current)}
+            if args.get("base_ref"):
+                baseline = extract_mcp_tool_manifest_at_git_ref(target, str(args["base_ref"]))
+                return {"mode": "git_ref", "base_ref": str(args["base_ref"]), **diff_mcp_tool_manifests(baseline, current)}
+            return current
 
         raise KeyError(f"Unknown tool: {name}")
 
