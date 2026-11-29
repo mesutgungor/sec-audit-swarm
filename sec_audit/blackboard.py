@@ -22,6 +22,7 @@ VALID_SEVERITIES = ("critical", "high", "medium", "low", "info")
 VALID_FINDING_STATUSES = ("candidate", "verified", "needs_validation", "rejected")
 VALID_FINDING_KINDS = ("vulnerability", "hardening_note")
 VALID_VERIFICATION_TIERS = ("", "static_verified", "runtime_reproduced")
+VALID_WORKER_ROLES = ("auditor", "verifier", "coordinator")
 VALID_TASK_STATUSES = ("pending", "in_progress", "done", "skipped")
 VALID_COVERAGE_STATUSES = (
     "pending",
@@ -145,8 +146,91 @@ class AuditBlackboard:
                     created_at TEXT NOT NULL,
                     verified_at TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY (run_id, finding_id),
-                    UNIQUE(run_id, fingerprint)
+                    UNIQUE(run_id, fingerprint),
+                    CHECK (
+                        status = 'candidate'
+                        OR (
+                            TRIM(verifier_worker) != ''
+                            AND LOWER(TRIM(verifier_worker)) != LOWER(TRIM(author_worker))
+                        )
+                    )
                 );
+
+                CREATE TABLE IF NOT EXISTS workers (
+                    run_id TEXT NOT NULL REFERENCES audit_runs(run_id) ON DELETE CASCADE,
+                    worker_name TEXT NOT NULL COLLATE NOCASE,
+                    role TEXT NOT NULL CHECK (role IN ('auditor', 'verifier', 'coordinator')),
+                    model TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (run_id, worker_name)
+                );
+
+                CREATE TRIGGER IF NOT EXISTS trg_findings_sod_insert
+                BEFORE INSERT ON findings
+                WHEN NEW.status != 'candidate'
+                  AND (
+                      TRIM(NEW.verifier_worker) = ''
+                      OR LOWER(TRIM(NEW.verifier_worker)) = LOWER(TRIM(NEW.author_worker))
+                  )
+                BEGIN
+                    SELECT RAISE(ABORT, 'Separation-of-duties violation: verifier_worker must be non-empty and differ from author_worker');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_findings_sod_update
+                BEFORE UPDATE ON findings
+                WHEN NEW.status != 'candidate'
+                  AND (
+                      TRIM(NEW.verifier_worker) = ''
+                      OR LOWER(TRIM(NEW.verifier_worker)) = LOWER(TRIM(NEW.author_worker))
+                  )
+                BEGIN
+                    SELECT RAISE(ABORT, 'Separation-of-duties violation: verifier_worker must be non-empty and differ from author_worker');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_findings_role_author_insert
+                BEFORE INSERT ON findings
+                WHEN EXISTS (
+                    SELECT 1 FROM workers w
+                    WHERE w.run_id = NEW.run_id
+                      AND LOWER(TRIM(w.worker_name)) = LOWER(TRIM(NEW.author_worker))
+                      AND w.role = 'verifier'
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'Role violation: worker registered as verifier cannot author findings');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_findings_role_verify_insert
+                BEFORE INSERT ON findings
+                WHEN NEW.status != 'candidate'
+                  AND EXISTS (
+                      SELECT 1 FROM workers w
+                      WHERE w.run_id = NEW.run_id
+                        AND LOWER(TRIM(w.worker_name)) = LOWER(TRIM(NEW.verifier_worker))
+                        AND w.role = 'auditor'
+                  )
+                BEGIN
+                    SELECT RAISE(ABORT, 'Role violation: worker registered as auditor cannot verify findings');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_findings_role_verify_update
+                BEFORE UPDATE ON findings
+                WHEN NEW.status != 'candidate'
+                  AND EXISTS (
+                      SELECT 1 FROM workers w
+                      WHERE w.run_id = NEW.run_id
+                        AND LOWER(TRIM(w.worker_name)) = LOWER(TRIM(NEW.verifier_worker))
+                        AND w.role = 'auditor'
+                  )
+                BEGIN
+                    SELECT RAISE(ABORT, 'Role violation: worker registered as auditor cannot verify findings');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_workers_immutable_role
+                BEFORE UPDATE ON workers
+                WHEN OLD.role != NEW.role
+                BEGIN
+                    SELECT RAISE(ABORT, 'Role violation: worker role is immutable once registered for a run');
+                END;
 
                 CREATE TABLE IF NOT EXISTS coverage_ledger (
                     run_id TEXT NOT NULL REFERENCES audit_runs(run_id) ON DELETE CASCADE,
@@ -220,6 +304,110 @@ class AuditBlackboard:
             created_at=row["created_at"],
             status=row["status"],
         )
+
+    def register_worker(
+        self,
+        run_id: str,
+        worker_name: str,
+        role: str,
+        model: str = "",
+    ) -> dict[str, Any]:
+        """Register a worker's immutable role (`auditor`, `verifier`, or `coordinator`) for a run."""
+        name = worker_name.strip()
+        if not name:
+            raise ValueError("worker_name is required")
+        norm_role = role.lower().strip()
+        if norm_role not in VALID_WORKER_ROLES:
+            raise ValueError(
+                f"Invalid worker role '{role}'. Expected one of {VALID_WORKER_ROLES}."
+            )
+        norm_model = (model or "").strip()
+        created = _utc_now()
+        with self._connect() as conn:
+            existing = conn.execute(
+                """
+                SELECT worker_name, role, model, created_at
+                FROM workers
+                WHERE run_id = ? AND LOWER(TRIM(worker_name)) = LOWER(TRIM(?))
+                """,
+                (run_id, name),
+            ).fetchone()
+            if existing:
+                if existing["role"] != norm_role:
+                    raise PermissionError(
+                        f"Role violation: worker '{name}' is already registered as '{existing['role']}' "
+                        f"in run '{run_id}' and cannot change role to '{norm_role}'."
+                    )
+                if norm_model and norm_model != existing["model"]:
+                    conn.execute(
+                        """
+                        UPDATE workers
+                        SET model = ?
+                        WHERE run_id = ? AND LOWER(TRIM(worker_name)) = LOWER(TRIM(?))
+                        """,
+                        (norm_model, run_id, name),
+                    )
+                row = conn.execute(
+                    """
+                    SELECT run_id, worker_name, role, model, created_at
+                    FROM workers
+                    WHERE run_id = ? AND LOWER(TRIM(worker_name)) = LOWER(TRIM(?))
+                    """,
+                    (run_id, name),
+                ).fetchone()
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO workers (run_id, worker_name, role, model, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (run_id, name, norm_role, norm_model, created),
+                )
+                row = conn.execute(
+                    """
+                    SELECT run_id, worker_name, role, model, created_at
+                    FROM workers
+                    WHERE run_id = ? AND LOWER(TRIM(worker_name)) = LOWER(TRIM(?))
+                    """,
+                    (run_id, name),
+                ).fetchone()
+
+        self._log_event(
+            "worker_registered",
+            {"run_id": run_id, "worker_name": name, "role": norm_role, "model": norm_model},
+        )
+        return dict(row)
+
+    def list_workers(
+        self, run_id: str, role: str | None = None
+    ) -> list[dict[str, Any]]:
+        """List registered workers and their roles for `run_id`."""
+        query = "SELECT run_id, worker_name, role, model, created_at FROM workers WHERE run_id = ?"
+        params: list[Any] = [run_id]
+        if role:
+            norm_role = role.lower().strip()
+            if norm_role not in VALID_WORKER_ROLES:
+                raise ValueError(
+                    f"Invalid worker role '{role}'. Expected one of {VALID_WORKER_ROLES}."
+                )
+            query += " AND role = ?"
+            params.append(norm_role)
+        query += " ORDER BY role, worker_name"
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_worker_role(self, run_id: str, worker_name: str) -> str | None:
+        """Return the registered role for `worker_name` in `run_id`, or None if unregistered."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT role FROM workers
+                WHERE run_id = ? AND LOWER(TRIM(worker_name)) = LOWER(TRIM(?))
+                """,
+                (run_id, worker_name),
+            ).fetchone()
+        return str(row["role"]) if row else None
 
     def upsert_asset(
         self,
@@ -641,6 +829,19 @@ class AuditBlackboard:
         reach_str = json.dumps(reachability or {}, sort_keys=True)
 
         with self._connect() as conn:
+            author_role_row = conn.execute(
+                """
+                SELECT role FROM workers
+                WHERE run_id = ? AND LOWER(TRIM(worker_name)) = LOWER(TRIM(?))
+                """,
+                (run_id, author_worker),
+            ).fetchone()
+            if author_role_row and author_role_row["role"] == "verifier":
+                raise PermissionError(
+                    f"Role violation: worker '{author_worker}' is registered as 'verifier' "
+                    "and cannot author candidate findings."
+                )
+
             existing = conn.execute(
                 "SELECT finding_id FROM findings WHERE run_id = ? AND fingerprint = ?",
                 (run_id, fp),
@@ -752,6 +953,19 @@ class AuditBlackboard:
                 raise PermissionError(
                     f"Separation-of-duties violation: worker '{verifier_worker}' authored '{finding_id}' "
                     "and cannot independently verify its own finding."
+                )
+
+            verifier_role_row = conn.execute(
+                """
+                SELECT role FROM workers
+                WHERE run_id = ? AND LOWER(TRIM(worker_name)) = LOWER(TRIM(?))
+                """,
+                (run_id, verifier_worker),
+            ).fetchone()
+            if verifier_role_row and verifier_role_row["role"] == "auditor":
+                raise PermissionError(
+                    f"Role violation: worker '{verifier_worker}' is registered as 'auditor' "
+                    "and cannot independently verify findings."
                 )
 
             new_kind = row["finding_kind"] or "vulnerability"

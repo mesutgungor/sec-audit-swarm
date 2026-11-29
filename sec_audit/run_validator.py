@@ -40,6 +40,10 @@ def validate_audit_run(
     target_root = Path(summary["run"]["target_dir"]).resolve()
     findings = board.list_findings(run_id)
     coverage = board.list_coverage_units(run_id)
+    worker_roles = {
+        w["worker_name"].strip().lower(): w["role"]
+        for w in board.list_workers(run_id)
+    }
 
     errors: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
@@ -79,6 +83,16 @@ def validate_audit_run(
         if not CWE_PATTERN.match(cwe or ""):
             warnings.append({"scope": fid, "code": "NONSTANDARD_CWE", "message": f"Non-standard CWE ID: {cwe!r}"})
 
+        author_key = (f.get("author_worker") or "").strip().lower()
+        if worker_roles.get(author_key) == "verifier":
+            errors.append(
+                {
+                    "scope": fid,
+                    "code": "ROLE_VIOLATION",
+                    "message": f"author_worker ({author_key}) is registered as 'verifier' and cannot author findings",
+                }
+            )
+
         if status == "candidate":
             msg = f"Unreviewed candidate finding remains at {rel_path}:{s_line}"
             if fail_on_unreviewed_candidates:
@@ -87,8 +101,8 @@ def validate_audit_run(
                 warnings.append({"scope": fid, "code": "UNREVIEWED_CANDIDATE", "message": msg})
             continue
 
-        # All finalized verdicts require strict author != verifier and rationale
-        author = (f.get("author_worker") or "").strip().lower()
+        # All finalized verdicts require strict author != verifier, valid role, and rationale
+        author = author_key
         verifier = (f.get("verifier_worker") or "").strip().lower()
         if not verifier:
             errors.append({"scope": fid, "code": "MISSING_VERIFIER", "message": f"{status} finding missing verifier_worker"})
@@ -98,6 +112,14 @@ def validate_audit_run(
                     "scope": fid,
                     "code": "SOD_VIOLATION",
                     "message": f"verifier_worker ({verifier}) matches author_worker ({author})",
+                }
+            )
+        if verifier and worker_roles.get(verifier) == "auditor":
+            errors.append(
+                {
+                    "scope": fid,
+                    "code": "ROLE_VIOLATION",
+                    "message": f"verifier_worker ({verifier}) is registered as 'auditor' and cannot verify findings",
                 }
             )
         if not (f.get("verification_rationale") or "").strip():

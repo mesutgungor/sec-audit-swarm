@@ -82,6 +82,177 @@ class TestAuditBlackboard(unittest.TestCase):
             self.assertEqual(updated["verifier_worker"], "static-verifier")
             self.assertTrue(board.audit_log_path.exists())
 
+    def test_sqlite_engine_sod_constraints_and_worker_role_registry(self) -> None:
+        import sqlite3
+        from sec_audit.run_validator import validate_audit_run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "blackboard.db"
+            board = AuditBlackboard(db)
+            run = board.create_run(SAMPLE_APP, run_id="run-sod-roles")
+
+            # Register immutable roles for the run
+            w_a1 = board.register_worker(run.run_id, "auditor-1", "auditor", model="sonnet")
+            w_a2 = board.register_worker(run.run_id, "auditor-2", "auditor", model="sonnet")
+            w_v1 = board.register_worker(run.run_id, "verifier-1", "verifier", model="opus")
+            self.assertEqual(w_a1["role"], "auditor")
+            self.assertEqual(w_a2["role"], "auditor")
+            self.assertEqual(w_v1["role"], "verifier")
+            self.assertEqual(len(board.list_workers(run.run_id)), 3)
+
+            # Role escalation is rejected in both Python API and raw SQLite
+            with self.assertRaises(PermissionError):
+                board.register_worker(run.run_id, "auditor-1", "verifier")
+            conn = sqlite3.connect(str(db))
+            try:
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute(
+                        "UPDATE workers SET role = 'verifier' WHERE run_id = ? AND worker_name = 'auditor-1'",
+                        (run.run_id,),
+                    )
+            finally:
+                conn.close()
+
+            # Verifier cannot author findings (Python API + raw SQLite)
+            with self.assertRaises(PermissionError):
+                board.add_finding(
+                    run.run_id,
+                    title="Verifier-authored finding must fail",
+                    category="injection",
+                    cwe_id="CWE-89",
+                    severity="high",
+                    file_path="app.py",
+                    start_line=10,
+                    end_line=12,
+                    evidence_snippet="x",
+                    analysis="x",
+                    remediation="x",
+                    author_worker="verifier-1",
+                )
+
+            # Auditor-1 authors a candidate finding
+            fid, created = board.add_finding(
+                run.run_id,
+                title="Dynamic SQL construction",
+                category="injection",
+                cwe_id="CWE-89",
+                severity="high",
+                file_path="app.py",
+                start_line=60,
+                end_line=63,
+                evidence_snippet="conn.execute(f'SELECT ...')",
+                analysis="String interpolation in SQL.",
+                remediation="Use bound parameters.",
+                author_worker="auditor-1",
+            )
+            self.assertTrue(created)
+
+            # Another auditor (auditor-2) cannot verify auditor-1's finding (Python API)
+            with self.assertRaises(PermissionError):
+                board.verify_finding(
+                    run.run_id,
+                    fid,
+                    verdict="verified",
+                    verifier_worker="auditor-2",
+                    rationale="Cross-auditor approval must fail",
+                )
+
+            # Raw SQLite bypasses are rejected by CHECK constraints & triggers
+            conn = sqlite3.connect(str(db))
+            try:
+                # 1. Self-verification via raw SQL (case-insensitive)
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute(
+                        "UPDATE findings SET status='verified', verifier_worker='AUDITOR-1' WHERE run_id=? AND finding_id=?",
+                        (run.run_id, fid),
+                    )
+                # 2. Empty verifier_worker on non-candidate via raw SQL
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute(
+                        "UPDATE findings SET status='verified', verifier_worker='' WHERE run_id=? AND finding_id=?",
+                        (run.run_id, fid),
+                    )
+                # 3. Cross-auditor verification via raw SQL
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute(
+                        "UPDATE findings SET status='verified', verifier_worker='auditor-2' WHERE run_id=? AND finding_id=?",
+                        (run.run_id, fid),
+                    )
+                # 4. Verifier authoring a finding via raw SQL
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute(
+                        """
+                        INSERT INTO findings (
+                            finding_id, run_id, fingerprint, title, category, cwe_id, severity,
+                            file_path, start_line, end_line, evidence_snippet, analysis,
+                            remediation, author_worker, status, created_at
+                        ) VALUES ('F-999', ?, 'fp999', 't', 'c', 'CWE-89', 'high',
+                                  'app.py', 1, 1, 'e', 'a', 'r', 'verifier-1', 'candidate', '2026-01-01T00:00:00Z')
+                        """,
+                        (run.run_id,),
+                    )
+            finally:
+                conn.close()
+
+            # Registered verifier succeeds and passes deterministic run validator
+            verified = board.verify_finding(
+                run.run_id,
+                fid,
+                verdict="verified",
+                verifier_worker="verifier-1",
+                rationale="Independently confirmed unparameterized SQL on app.py:60-63.",
+            )
+            self.assertEqual(verified["status"], "verified")
+            report = validate_audit_run(board, run.run_id, fail_on_unreviewed_candidates=True)
+            self.assertTrue(report["passed"], report)
+
+            # CLI register-worker + --list works cleanly
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "sec_audit",
+                    "register-worker",
+                    "--db",
+                    str(db),
+                    "--run-id",
+                    run.run_id,
+                    "--worker",
+                    "verifier-2",
+                    "--role",
+                    "verifier",
+                    "--model",
+                    "gemini",
+                ],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            reg_out = json.loads(proc.stdout)
+            self.assertEqual(reg_out["worker_name"], "verifier-2")
+            self.assertEqual(reg_out["role"], "verifier")
+
+            proc_list = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "sec_audit",
+                    "register-worker",
+                    "--db",
+                    str(db),
+                    "--run-id",
+                    run.run_id,
+                    "--list",
+                ],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            listed = json.loads(proc_list.stdout)
+            self.assertEqual(len(listed["workers"]), 4)
+
 
 class TestPreflightAndExport(unittest.TestCase):
     def test_preflight_on_sample_app_and_sarif_export(self) -> None:

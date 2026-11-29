@@ -301,6 +301,26 @@ def cmd_mcp_server(args: argparse.Namespace) -> int:
     return run_mcp_server(default_db=args.db)
 
 
+def cmd_register_worker(args: argparse.Namespace) -> int:
+    board = AuditBlackboard(args.db)
+    run_id = _resolve_run_id(board, args.run_id)
+    if args.list_workers:
+        workers = board.list_workers(run_id, role=args.role)
+        print(json.dumps({"run_id": run_id, "workers": workers}, indent=2))
+        return 0
+    if not args.worker or not args.role:
+        print("Error: --worker and --role are required unless --list is set.", file=sys.stderr)
+        return 2
+    worker = board.register_worker(
+        run_id,
+        worker_name=args.worker,
+        role=args.role,
+        model=args.model,
+    )
+    print(json.dumps(worker, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python3 -m sec_audit",
@@ -473,6 +493,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_mcp = sub.add_parser("mcp-server", parents=[common], help="Start the stdio Model Context Protocol (MCP) server exposing defensive sec_audit tools")
     p_mcp.set_defaults(func=cmd_mcp_server)
+
+    p_wrk = sub.add_parser("register-worker", parents=[common], help="Register a worker's immutable role (auditor|verifier|coordinator) or list registered workers")
+    p_wrk.add_argument("--worker", default=None, help="Worker name (e.g. cms-auth, cms-verifier-1)")
+    p_wrk.add_argument("--role", default=None, choices=["auditor", "verifier", "coordinator"], help="Immutable role for this audit run")
+    p_wrk.add_argument("--model", default="", help="Optional model identifier for audit trail")
+    p_wrk.add_argument("--list", dest="list_workers", action="store_true", help="List registered workers for the run")
+    p_wrk.set_defaults(func=cmd_register_worker)
 
     return parser
 
