@@ -10,85 +10,9 @@
 
 `sec-audit-swarm` separates **deterministic scanning & invariant enforcement** (code + SQLite constraints) from **semantic reasoning & adversarial falsification** (LLM specialists + independent verifiers):
 
-```mermaid
-flowchart TD
-    IN["Target Repo (Read-Only) + .sec-audit-rules.json & .sec-audit-ignore<br/>Entrypoints: CLI · Antigravity Plugin · Stdio MCP Server"]
-
-    subgraph P0["Phase 0 · Deterministic Preflight (Offline Code — No LLM)"]
-        direction LR
-        S1["Built-in Engines<br/>Python AST · IaC · CI/CD<br/>OpenAPI · AI/MCP · SBOM"]
-        S2["Local Scanner Binaries (subprocess)<br/>Semgrep · Trivy (IaC/SCA) · Bandit<br/>Checkov · OSV · Gitleaks · Ruff · Gosec"]
-        S3["Enrichment & Planning<br/>SCA Call-Graph Reachability<br/>Semantic File Groups"]
-        S1 --> S3
-        S2 --> S3
-    end
-
-    subgraph BB["Shared SQLite Blackboard (Hard State-Layer Invariants)"]
-        direction LR
-        DB[("blackboard.db (WAL)<br/>findings · coverage_ledger · workers")]
-        TRIG["SQLite CHECK + Triggers<br/>verifier != author · immutable roles"]
-        LOG["audit_log.jsonl<br/>append-only trail"]
-        DB --- TRIG
-        DB --- LOG
-    end
-
-    subgraph P1["Phase 1 · Parallel Specialist Auditors (Progressive-Disclosure Playbooks)"]
-        direction LR
-        A1["auth-access<br/>web_auth.md"]
-        A2["input-dataflow<br/>dataflow_injection.md"]
-        A3["crypto-secrets<br/>crypto_secrets.md"]
-        A4["container-config<br/>cloud_iac_cicd.md"]
-        A5["ai-mcp-agentic<br/>ai_llm_mcp.md"]
-    end
-
-    subgraph P2["Phase 2 · Independent Adversarial Verification"]
-        direction LR
-        VER["Independent Verifier(s)<br/>verifier_falsification.md<br/>Falsifies SAST + LLM candidates"]
-        V_OK["verified<br/>vulnerability | hardening_note"]
-        V_NV["needs_validation<br/>severity: unassigned"]
-        V_NO["rejected<br/>FPs & duplicates"]
-        VER --> V_OK
-        VER --> V_NV
-        VER --> V_NO
-    end
-
-    subgraph P3["Phase 3 · Deterministic Validation, Exports & Remediation (No LLM)"]
-        direction LR
-        VAL["run_validator.py<br/>Disk line bounds · SoD<br/>Roles · Coverage"]
-        EXP["Audit Artifacts<br/>SARIF 2.1.0 · Markdown<br/>Semgrep YAML · SBOM · Threat Model"]
-        PR["CI & PR Integration<br/>GitHub / GitLab PR Review<br/>Policy Gate (critical/high)"]
-        FIX["Patch Verifier<br/>Isolated git worktree<br/>+ regression tests"]
-        VAL --> EXP
-        VAL --> PR
-        VAL --> FIX
-    end
-
-    IN --> P0
-    P0 -->|"Seed candidates & coverage units"| BB
-    BB <-->|"Read bundles · add-finding (candidate)"| P1
-    BB <-->|"Review all candidates · verify-finding"| P2
-    BB -->|"Validate finalized run"| P3
-
-    classDef input fill:#e2e8f0,stroke:#475569,color:#0f172a
-    classDef phase0 fill:#dbeafe,stroke:#2563eb,color:#0f172a
-    classDef state fill:#fef3c7,stroke:#d97706,color:#0f172a
-    classDef phase1 fill:#dcfce7,stroke:#16a34a,color:#0f172a
-    classDef phase2 fill:#f3e8ff,stroke:#7c3aed,color:#0f172a
-    classDef phase3 fill:#f1f5f9,stroke:#334155,color:#0f172a
-    classDef ok fill:#bbf7d0,stroke:#15803d,color:#052e16
-    classDef warn fill:#fef08a,stroke:#ca8a04,color:#422006
-    classDef rej fill:#fecaca,stroke:#dc2626,color:#450a0a
-
-    class IN input
-    class S1,S2,S3 phase0
-    class DB,TRIG,LOG state
-    class A1,A2,A3,A4,A5 phase1
-    class VER phase2
-    class VAL,EXP,PR,FIX phase3
-    class V_OK ok
-    class V_NV warn
-    class V_NO rej
-```
+<p align="center">
+  <img src="./assets/architecture.svg" alt="sec-audit-swarm Architecture Diagram" width="100%" />
+</p>
 
 ### Mechanical Separation of Duties & Verification Flow
 
@@ -225,7 +149,7 @@ sec-audit-swarm/
 ├── pyproject.toml                     # Python package & CLI entrypoints
 ├── rules/AGENTS.md                    # Defensive audit workspace/plugin rules
 ├── skills/defensive-audit-swarm/      # Skill + 7 modular domain playbooks
-├── assets/logo.svg                    # Plugin icon
+├── assets/                            # Plugin icon & README architecture SVG
 ├── sec_audit/                         # Core engine (blackboard, scanners, MCP, exports)
 │   └── rules/                         # Bundled offline Semgrep baseline + AI/MCP rules
 ├── workflows/                         # Antigravity run_workflow pipelines
