@@ -55,7 +55,7 @@
   <rect x="592" y="72" width="4" height="68" rx="2" fill="#64748b"/>
   <text x="608" y="95" class="sans" font-size="13.2" font-weight="700" fill="#f8fafc">3 Ways to Run</text>
   <text x="608" y="114.0" class="sans" font-size="11.2" fill="#94a3b8">Python CLI (sec-audit-swarm)  ·  Antigravity Plugin (/defensive-audit-swarm)</text>
-  <text x="608" y="130.5" class="sans" font-size="11.2" fill="#94a3b8">Zero-Dependency Stdio MCP Server (11 defensive JSON-RPC tools)</text>
+  <text x="608" y="130.5" class="sans" font-size="11.2" fill="#94a3b8">Zero-Dependency Stdio MCP Server (12 defensive JSON-RPC tools)</text>
   <line x1="300" y1="140" x2="300" y2="165" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrowSlate)"/>
   <line x1="860" y1="140" x2="860" y2="165" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrowSlate)"/>
   <rect x="32" y="170" width="1096" height="128" rx="14" fill="#0c172c" stroke="#1e40af" stroke-width="1.4"/>
@@ -169,7 +169,7 @@
   <text x="324" y="831" class="sans" font-size="13.2" font-weight="700" fill="#f8fafc">Audit Reports &amp; Rules</text>
   <text x="324" y="850.0" class="sans" font-size="10.6" fill="#cbd5e1">report.sarif (2.1.0) · report.md</text>
   <text x="324" y="866.5" class="sans" font-size="10.6" fill="#cbd5e1">NEEDS-VALIDATION.md · SBOM · CBOM 1.6</text>
-  <text x="324" y="883.0" class="sans" font-size="10.6" fill="#cbd5e1">custom_semgrep_rules.yml · Threat Model</text>
+  <text x="324" y="883.0" class="sans" font-size="10.6" fill="#cbd5e1">Semgrep YAML · STRIDE / MAESTRO TM</text>
   <rect x="588" y="808" width="248" height="80" rx="10" fill="#0e1e2e" stroke="#334155" stroke-width="1.2"/>
   <text x="602" y="831" class="sans" font-size="13.2" font-weight="700" fill="#f8fafc">CI &amp; PR Integration</text>
   <text x="602" y="850.0" class="sans" font-size="10.6" fill="#cbd5e1">GitHub PR &amp; GitLab MR JSON</text>

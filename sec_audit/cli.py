@@ -8,6 +8,10 @@ import sys
 from pathlib import Path
 
 from sec_audit.blackboard import AuditBlackboard
+from sec_audit.compliance_threat_model import (
+    analyze_threat_model,
+    build_threat_model_and_compliance_markdown,
+)
 from sec_audit.file_grouping import build_semantic_file_groups
 from sec_audit.git_diff import compute_diff_scope, evaluate_policy_gate
 from sec_audit.mcp_server import run_mcp_server
@@ -350,6 +354,36 @@ def cmd_pqc_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_threat_model(args: argparse.Namespace) -> int:
+    board = AuditBlackboard(args.db)
+    run_id = _resolve_run_id(board, args.run_id)
+    summary = board.summary(run_id)
+    assets = board.list_assets(run_id)
+    verified = board.list_findings(run_id, status="verified")
+    report = analyze_threat_model(
+        summary,
+        assets,
+        verified,
+        force_ai_threat_model=args.force_ai_tm,
+    )
+    if args.out:
+        out_dir = Path(args.out).resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        md_path = out_dir / "threat_model_and_compliance.md"
+        md_path.write_text(
+            build_threat_model_and_compliance_markdown(
+                summary,
+                assets,
+                verified,
+                force_ai_threat_model=args.force_ai_tm,
+            ),
+            encoding="utf-8",
+        )
+        report["markdown_path"] = str(md_path)
+    print(json.dumps(report, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python3 -m sec_audit",
@@ -536,6 +570,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_pqc.add_argument("--no-cbomkit", action="store_true", help="Skip optional local cbomkit-theia CLI auto-detection")
     p_pqc.add_argument("--include-tests", action="store_true", help="Include test and fixture directories in PQC scan")
     p_pqc.set_defaults(func=cmd_pqc_check)
+
+    p_tm = sub.add_parser("threat-model", parents=[common], help="Run STRIDE + conditional Agentic AI/MCP (CSA MAESTRO, OWASP Agentic, MITRE ATLAS, NIST AI RMF) threat modeling")
+    p_tm.add_argument("--out", default=None, help="Optional output directory to write threat_model_and_compliance.md")
+    p_tm.add_argument("--force-ai-tm", action="store_true", help="Include CSA MAESTRO / OWASP Agentic / MITRE ATLAS even if no AI/MCP surface is auto-detected")
+    p_tm.set_defaults(func=cmd_threat_model)
 
     return parser
 

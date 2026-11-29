@@ -19,6 +19,10 @@ from typing import Any, TextIO
 
 from sec_audit import __version__
 from sec_audit.blackboard import AuditBlackboard
+from sec_audit.compliance_threat_model import (
+    analyze_threat_model,
+    build_threat_model_and_compliance_markdown,
+)
 from sec_audit.file_grouping import build_semantic_file_groups
 from sec_audit.git_diff import evaluate_policy_gate
 from sec_audit.pqc_cbom import (
@@ -229,6 +233,23 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "required": ["target_dir"],
         },
     },
+    {
+        "name": "sec_audit_threat_model",
+        "description": (
+            "Generate a STRIDE threat model and multi-framework compliance crosswalk for an audit run, "
+            "automatically activating CSA MAESTRO (7-layer), OWASP Agentic AI (ASI01-ASI10), MITRE ATLAS, "
+            "and NIST AI RMF when the repository is an Agentic AI app or MCP server/client."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "db": {"type": "string", "description": f"Blackboard SQLite path (default: {DEFAULT_DB})"},
+                "run_id": {"type": "string", "description": "Audit run ID (defaults to latest run)"},
+                "out": {"type": "string", "description": "Optional output directory to write threat_model_and_compliance.md"},
+                "force_ai_threat_model": {"type": "boolean", "description": "Include MAESTRO/OWASP Agentic/MITRE ATLAS even if not auto-detected (default: false)"},
+            },
+        },
+    },
 ]
 
 
@@ -398,6 +419,29 @@ class SecAuditMcpServer:
                     "pqc_readiness_markdown": str(md_path),
                 }
             return payload
+
+        if name == "sec_audit_threat_model":
+            board = AuditBlackboard(str(args.get("db") or self.default_db))
+            run_id = _resolve_run_id(board, args.get("run_id"))
+            summary = board.summary(run_id)
+            assets = board.list_assets(run_id)
+            verified = board.list_findings(run_id, status="verified")
+            force_ai = bool(args.get("force_ai_threat_model", False))
+            report = analyze_threat_model(
+                summary, assets, verified, force_ai_threat_model=force_ai
+            )
+            if args.get("out"):
+                out_dir = Path(str(args["out"])).resolve()
+                out_dir.mkdir(parents=True, exist_ok=True)
+                md_path = out_dir / "threat_model_and_compliance.md"
+                md_path.write_text(
+                    build_threat_model_and_compliance_markdown(
+                        summary, assets, verified, force_ai_threat_model=force_ai
+                    ),
+                    encoding="utf-8",
+                )
+                report["markdown_path"] = str(md_path)
+            return report
 
         raise KeyError(f"Unknown tool: {name}")
 

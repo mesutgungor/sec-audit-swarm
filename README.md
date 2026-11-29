@@ -53,8 +53,9 @@ sequenceDiagram
 - **Diff-Anchored GitHub & GitLab PR Reviews:** Parses `git diff --unified=0` hunks, verifies disk line bounds, auto-corrects minor line drift, and exports ready-to-post `github_pr_review.json`, `gitlab_mr_review.json`, and `pr_review_comment.md`.
 - **Rule-Routing Debugger & Per-Repo Policy:** `.sec-audit-rules.json` supports custom regex rules, scanner disables, path exclusions, and severity overrides; `rules-check <target> <file>` explains exactly which scanners and rules apply to any file.
 - **Closed-Loop Non-Destructive Remediation:** Generates unified `.diff` patches + defensive regression unit tests and verifies them inside ephemeral temporary Git worktrees without ever modifying the target repository.
-- **Audit-Grade Exports:** Emits `report.sarif` (SARIF 2.1.0), `report.md`, `NEEDS-VALIDATION.md`, `findings.json`, `coverage-ledger.json`, `validation_report.json`, `custom_semgrep_rules.yml`, `threat_model_and_compliance.md` (Mermaid trust-boundary diagram + 6-framework compliance matrix), `sbom.cdx.json` (CycloneDX SBOM), `cbom.cdx.json` (CycloneDX 1.6 CBOM), and `pqc_readiness.md`.
-- **Zero-Dependency Stdio MCP Server:** Exposes 11 defensive tools over JSON-RPC 2.0 (`sec-audit-swarm mcp-server`) for Antigravity, Claude Code, Cursor, VS Code, or any MCP client.
+- **STRIDE + Conditional Agentic AI / MCP Threat Modeling:** Automatically fingerprints repository architecture, maps verified findings across **STRIDE** (`S`/`T`/`R`/`I`/`D`/`E`) with vulnerability-weighted posture scoring, and automatically activates **CSA MAESTRO (7-Layer)**, **OWASP Agentic AI (ASI01–ASI10)**, **MITRE ATLAS**, and **NIST AI RMF 1.0** whenever an Agentic AI app or MCP server/client is detected (`threat-model` CLI & `sec_audit_threat_model` MCP tool).
+- **Audit-Grade Exports:** Emits `report.sarif` (SARIF 2.1.0), `report.md`, `NEEDS-VALIDATION.md`, `findings.json`, `coverage-ledger.json`, `validation_report.json`, `custom_semgrep_rules.yml`, `threat_model_and_compliance.md` (STRIDE + conditional CSA MAESTRO/OWASP Agentic/MITRE ATLAS + 6-framework compliance matrix), `sbom.cdx.json` (CycloneDX SBOM), `cbom.cdx.json` (CycloneDX 1.6 CBOM), and `pqc_readiness.md`.
+- **Zero-Dependency Stdio MCP Server:** Exposes 12 defensive tools over JSON-RPC 2.0 (`sec-audit-swarm mcp-server`) for Antigravity, Claude Code, Cursor, VS Code, or any MCP client.
 
 ---
 
@@ -103,8 +104,9 @@ sec-audit-swarm verify-finding F-001 --db audit_state/blackboard.db \
 sec-audit-swarm validate-run --db audit_state/blackboard.db
 sec-audit-swarm export --db audit_state/blackboard.db --out audit_state
 
-# 6. Run standalone PQC readiness & CycloneDX 1.6 CBOM check
+# 6. Run standalone PQC readiness (CBOM 1.6) & STRIDE/MAESTRO threat modeling
 sec-audit-swarm pqc-check /path/to/repo --out audit_state
+sec-audit-swarm threat-model --db audit_state/blackboard.db --out audit_state
 
 # 7. Export diff-anchored GitHub/GitLab PR review & evaluate CI policy gate
 sec-audit-swarm pr-review --db audit_state/blackboard.db --base-ref main --out audit_state
@@ -134,7 +136,7 @@ Add `sec-audit-swarm` to your MCP client configuration:
   }
 }
 ```
-Exposed MCP tools: `sec_audit_scan`, `sec_audit_pqc_check`, `sec_audit_rules_check`, `sec_audit_group_files`, `sec_audit_reachability`, `sec_audit_list_findings`, `sec_audit_coverage_ledger`, `sec_audit_validate_run`, `sec_audit_pr_review`, `sec_audit_export`, and `sec_audit_gate`.
+Exposed MCP tools: `sec_audit_scan`, `sec_audit_pqc_check`, `sec_audit_threat_model`, `sec_audit_rules_check`, `sec_audit_group_files`, `sec_audit_reachability`, `sec_audit_list_findings`, `sec_audit_coverage_ledger`, `sec_audit_validate_run`, `sec_audit_pr_review`, `sec_audit_export`, and `sec_audit_gate`.
 
 ### 4. Incremental PR Mode, Additive Resume & Repo Policy
 - **Git-diff PR scoping:** `sec-audit-swarm init /path/to/repo --since main`
