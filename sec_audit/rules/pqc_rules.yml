@@ -1,0 +1,82 @@
+rules:
+  - id: sec-audit.pqc.python-rsa-keygen
+    languages: [python]
+    severity: INFO
+    message: >-
+      PQC readiness: Classical RSA key generation is vulnerable to Shor's algorithm on a
+      cryptographically relevant quantum computer. Plan migration to ML-KEM (FIPS 203) / ML-DSA (FIPS 204).
+    metadata:
+      cwe: "CWE-327"
+      category: pqc-readiness
+      pqc_status: quantum_vulnerable
+      pqc_target: "ML-KEM (FIPS 203) / ML-DSA (FIPS 204)"
+    pattern-either:
+      - pattern: rsa.generate_private_key(...)
+      - pattern: RSA.generate(...)
+
+  - id: sec-audit.pqc.python-ecc-keygen
+    languages: [python]
+    severity: INFO
+    message: >-
+      PQC readiness: Classical ECC (ECDSA/ECDH/Ed25519/X25519) is vulnerable to Shor's algorithm.
+      Adopt hybrid X25519MLKEM768 / ML-KEM (FIPS 203) for key agreement and ML-DSA (FIPS 204) for signatures.
+    metadata:
+      cwe: "CWE-327"
+      category: pqc-readiness
+      pqc_status: quantum_vulnerable
+      pqc_target: "X25519MLKEM768 / ML-KEM / ML-DSA"
+    pattern-either:
+      - pattern: ec.generate_private_key(...)
+      - pattern: Ed25519PrivateKey.generate(...)
+      - pattern: X25519PrivateKey.generate(...)
+
+  - id: sec-audit.pqc.js-rsa-ec-keygen
+    languages: [javascript, typescript]
+    severity: INFO
+    message: >-
+      PQC readiness: Classical RSA/EC/Ed25519 key generation or ECDH is vulnerable to Shor's algorithm.
+      Inventory in CBOM and plan crypto-agile migration toward ML-KEM (FIPS 203) and ML-DSA (FIPS 204).
+    metadata:
+      cwe: "CWE-327"
+      category: pqc-readiness
+      pqc_status: quantum_vulnerable
+      pqc_target: "ML-KEM (FIPS 203) / ML-DSA (FIPS 204)"
+    pattern-either:
+      - pattern: crypto.generateKeyPair("rsa", ...)
+      - pattern: crypto.generateKeyPairSync("rsa", ...)
+      - pattern: crypto.generateKeyPair("ec", ...)
+      - pattern: crypto.generateKeyPairSync("ec", ...)
+      - pattern: crypto.createECDH(...)
+
+  - id: sec-audit.pqc.go-rsa-ecdsa-keygen
+    languages: [go]
+    severity: INFO
+    message: >-
+      PQC readiness: Classical Go RSA/ECDSA/Ed25519 key generation is vulnerable to Shor's algorithm.
+      Consider Go 1.24+ crypto/mlkem (FIPS 203) and crypto-agile migration to ML-DSA (FIPS 204).
+    metadata:
+      cwe: "CWE-327"
+      category: pqc-readiness
+      pqc_status: quantum_vulnerable
+      pqc_target: "crypto/mlkem (FIPS 203) / ML-DSA (FIPS 204)"
+    pattern-either:
+      - pattern: rsa.GenerateKey(...)
+      - pattern: ecdsa.GenerateKey(...)
+      - pattern: ed25519.GenerateKey(...)
+
+  - id: sec-audit.pqc.java-asymmetric-keygen
+    languages: [java]
+    severity: INFO
+    message: >-
+      PQC readiness: Classical JCA RSA/EC/DSA/DH KeyPairGenerator is vulnerable to Shor's algorithm.
+      Plan migration to ML-KEM / ML-DSA providers (JDK 24+ JEP 496/497 or Bouncy Castle PQC).
+    metadata:
+      cwe: "CWE-327"
+      category: pqc-readiness
+      pqc_status: quantum_vulnerable
+      pqc_target: "ML-KEM (JEP 496) / ML-DSA (JEP 497)"
+    pattern-either:
+      - pattern: KeyPairGenerator.getInstance("RSA")
+      - pattern: KeyPairGenerator.getInstance("EC")
+      - pattern: KeyPairGenerator.getInstance("DSA")
+      - pattern: KeyPairGenerator.getInstance("DH")

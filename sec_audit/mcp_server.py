@@ -21,6 +21,11 @@ from sec_audit import __version__
 from sec_audit.blackboard import AuditBlackboard
 from sec_audit.file_grouping import build_semantic_file_groups
 from sec_audit.git_diff import evaluate_policy_gate
+from sec_audit.pqc_cbom import (
+    export_pqc_readiness_markdown,
+    generate_cyclonedx_cbom,
+    scan_pqc_readiness,
+)
 from sec_audit.pr_review import export_pr_review
 from sec_audit.reachability import RepoCallGraphIndex
 from sec_audit.rule_router import inspect_file_rules
@@ -206,6 +211,24 @@ MCP_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "sec_audit_pqc_check",
+        "description": (
+            "Scan a local repository for Post-Quantum Cryptography (PQC) readiness (NIST FIPS 203/204/205), "
+            "classify Shor-vulnerable / Grover-weakened / PQC-ready primitives, and optionally export a "
+            "CycloneDX 1.6 CBOM (cbom.cdx.json) and Markdown report."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target_dir": {"type": "string", "description": "Repository root directory"},
+                "out": {"type": "string", "description": "Optional output directory to write cbom.cdx.json and pqc_readiness.md"},
+                "enable_cbomkit": {"type": "boolean", "description": "Auto-detect optional local cbomkit-theia CLI (default: true)"},
+                "include_tests": {"type": "boolean", "description": "Include test/fixture directories (default: false)"},
+            },
+            "required": ["target_dir"],
+        },
+    },
 ]
 
 
@@ -351,6 +374,30 @@ class SecAuditMcpServer:
                 require_full_coverage=bool(args.get("require_full_coverage", False)),
                 fail_on_unreviewed_candidates=bool(args.get("fail_on_unreviewed_candidates", False)),
             )
+
+        if name == "sec_audit_pqc_check":
+            target_raw = args.get("target_dir")
+            if not target_raw:
+                raise ValueError("`target_dir` is required")
+            target = Path(str(target_raw)).resolve()
+            if not target.is_dir():
+                raise ValueError(f"Target directory does not exist: {target}")
+            report = scan_pqc_readiness(
+                target,
+                enable_cbomkit=bool(args.get("enable_cbomkit", True)),
+                include_tests=bool(args.get("include_tests", False)),
+            )
+            payload = {k: v for k, v in report.items() if k != "cbomkit_components"}
+            if args.get("out"):
+                out_dir = Path(str(args["out"])).resolve()
+                out_dir.mkdir(parents=True, exist_ok=True)
+                cbom_path = generate_cyclonedx_cbom(target, out_dir / "cbom.cdx.json", pqc_report=report)
+                md_path = export_pqc_readiness_markdown(report, out_dir / "pqc_readiness.md")
+                payload["outputs"] = {
+                    "cbom_cyclonedx": str(cbom_path),
+                    "pqc_readiness_markdown": str(md_path),
+                }
+            return payload
 
         raise KeyError(f"Unknown tool: {name}")
 

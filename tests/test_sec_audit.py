@@ -1518,6 +1518,130 @@ class TestPreflightAndExport(unittest.TestCase):
                 )
             )
 
+    def test_pqc_readiness_cbom_cli_and_mcp(self) -> None:
+        from sec_audit.mcp_server import SecAuditMcpServer
+        from sec_audit.pqc_cbom import (
+            export_pqc_readiness_markdown,
+            generate_cyclonedx_cbom,
+            scan_pqc_readiness,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            # 1. Classical RSA + ECDSA + JWT RS256 + AES-128 repo -> not_pqc_ready
+            legacy_repo = tmp_path / "legacy_repo"
+            legacy_repo.mkdir()
+            (legacy_repo / "crypto_ops.py").write_text(
+                "from cryptography.hazmat.primitives.asymmetric import rsa, ec\n"
+                "key = rsa.generate_private_key(public_exponent=65537, key_size=2048)\n"
+                "ec_key = ec.generate_private_key(ec.SECP256R1())\n"
+                "token = jwt.encode({'sub': '1'}, priv, algorithm='RS256')\n"
+                "aes_key = AESGCM.generate_key(bit_length=128)\n",
+                encoding="utf-8",
+            )
+            rep_legacy = scan_pqc_readiness(legacy_repo, enable_cbomkit=False)
+            self.assertEqual(rep_legacy["readiness_grade"], "not_pqc_ready")
+            self.assertGreaterEqual(rep_legacy["summary"]["quantum_vulnerable"], 3)
+            self.assertGreaterEqual(rep_legacy["summary"]["quantum_weakened"], 1)
+
+            # Export CycloneDX 1.6 CBOM & Markdown report
+            out_dir = tmp_path / "out"
+            cbom_path = generate_cyclonedx_cbom(legacy_repo, out_dir / "cbom.cdx.json", pqc_report=rep_legacy)
+            md_path = export_pqc_readiness_markdown(rep_legacy, out_dir / "pqc_readiness.md")
+            self.assertTrue(cbom_path.is_file())
+            self.assertTrue(md_path.is_file())
+            cbom = json.loads(cbom_path.read_text(encoding="utf-8"))
+            self.assertEqual(cbom["bomFormat"], "CycloneDX")
+            self.assertEqual(cbom["specVersion"], "1.6")
+            self.assertTrue(all(c["type"] == "cryptographic-asset" for c in cbom["components"]))
+            self.assertTrue(any("RSA" in c["name"] for c in cbom["components"]))
+            self.assertIn("NOT PQC-READY", md_path.read_text(encoding="utf-8"))
+
+            # 2. Hybrid repo (RSA + ML-KEM) -> hybrid_in_progress
+            hybrid_repo = tmp_path / "hybrid_repo"
+            hybrid_repo.mkdir()
+            (hybrid_repo / "kex.py").write_text(
+                "key = rsa.generate_private_key(public_exponent=65537, key_size=2048)\n"
+                "kem = oqs.KeyEncapsulation('ML-KEM-768')\n",
+                encoding="utf-8",
+            )
+            rep_hybrid = scan_pqc_readiness(hybrid_repo, enable_cbomkit=False)
+            self.assertEqual(rep_hybrid["readiness_grade"], "hybrid_in_progress")
+
+            # 3. PQC-ready repo (ML-KEM + ML-DSA + AES-256-GCM + SHA-512) -> pqc_ready
+            pqc_repo = tmp_path / "pqc_repo"
+            pqc_repo.mkdir()
+            (pqc_repo / "pq.py").write_text(
+                "import hashlib\n"
+                "kem = oqs.KeyEncapsulation('ML-KEM-768')\n"
+                "sig = oqs.Signature('ML-DSA-65')\n"
+                "k = AESGCM.generate_key(bit_length=256)\n"
+                "h = hashlib.sha512(b'data').hexdigest()\n",
+                encoding="utf-8",
+            )
+            rep_pqc = scan_pqc_readiness(pqc_repo, enable_cbomkit=False)
+            self.assertEqual(rep_pqc["readiness_grade"], "pqc_ready")
+            self.assertEqual(rep_pqc["summary"]["quantum_vulnerable"], 0)
+            self.assertGreaterEqual(rep_pqc["summary"]["pqc_ready"], 4)
+
+            # 4. Preflight seeds PQC findings strictly as hardening_note (never high/critical vulns)
+            board = AuditBlackboard(tmp_path / "pqc_bb.db")
+            run = board.create_run(legacy_repo, run_id="run-pqc")
+            pre = run_static_preflight(board, run.run_id, legacy_repo, enable_external_scanners=False)
+            self.assertEqual(pre.external_scanners["pqc_cbom"]["readiness_grade"], "not_pqc_ready")
+            pqc_findings = [f for f in board.list_findings(run.run_id) if f["category"] == "pqc-readiness"]
+            self.assertGreaterEqual(len(pqc_findings), 3)
+            self.assertTrue(all(f["finding_kind"] == "hardening_note" for f in pqc_findings))
+            self.assertTrue(all(f["severity"] in ("low", "info") for f in pqc_findings))
+
+            # export_all emits cbom.cdx.json and pqc_readiness.md alongside sbom.cdx.json
+            exports = export_all(board, run.run_id, tmp_path / "exp")
+            self.assertTrue(Path(exports["cbom_cyclonedx"]).is_file())
+            self.assertTrue(Path(exports["pqc_readiness_markdown"]).is_file())
+
+            # 5. CLI `pqc-check` subcommand works end-to-end
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "sec_audit",
+                    "pqc-check",
+                    str(legacy_repo),
+                    "--out",
+                    str(tmp_path / "cli_pqc_out"),
+                    "--no-cbomkit",
+                ],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            cli_out = json.loads(proc.stdout)
+            self.assertEqual(cli_out["readiness_grade"], "not_pqc_ready")
+            self.assertTrue(Path(cli_out["outputs"]["cbom_cyclonedx"]).is_file())
+
+            # 6. MCP `sec_audit_pqc_check` tool works via JSON-RPC
+            mcp = SecAuditMcpServer()
+            resp = mcp.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 99,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "sec_audit_pqc_check",
+                        "arguments": {
+                            "target_dir": str(pqc_repo),
+                            "enable_cbomkit": False,
+                        },
+                    },
+                }
+            )
+            assert resp is not None
+            self.assertFalse(resp["result"]["isError"])
+            mcp_payload = json.loads(resp["result"]["content"][0]["text"])
+            self.assertEqual(mcp_payload["readiness_grade"], "pqc_ready")
+
 
 if __name__ == "__main__":
     unittest.main()

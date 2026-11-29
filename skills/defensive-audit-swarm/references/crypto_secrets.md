@@ -42,6 +42,12 @@ Strictly defensive, read-only source audit checklist. Cite exact `file_path:star
 - **Secrets in URLs & caches (`CWE-598`, `CWE-524`):** Passing API keys, session IDs, or reset tokens in URL query strings (leaked to browser history, proxy logs, and `Referer` headers); serving sensitive authenticated responses without `Cache-Control: no-store`.
 - **Verbose errors & insecure temp storage (`CWE-209`, `CWE-377`):** Returning raw stack traces, SQL errors, or internal secret values in HTTP responses; writing secrets/keys to `/tmp` with predictable names (`mktemp`) or world-readable permissions (`0644`).
 
+### 8. Post-Quantum Cryptography (PQC) Readiness & Crypto-Agility (`finding_kind: "hardening_note"`, `CWE-327`)
+- **Shor-vulnerable asymmetric primitives (Harvest Now, Decrypt Later):** RSA, ECDSA, ECDH, Ed25519, X25519, DSA, DH, classical TLS/SSH KEX, and asymmetric JWTs (`RS*`/`ES*`/`PS*`/`EdDSA`) used to protect long-lived confidential data or root trust anchors without a migration path to **NIST FIPS 203 (ML-KEM / hybrid `X25519MLKEM768`)**, **FIPS 204 (ML-DSA)**, or **FIPS 205 (SLH-DSA)**.
+- **Grover-weakened symmetric/hash primitives:** `AES-128` or `SHA-224` on long-lived data where `AES-256-GCM` / `ChaCha20-Poly1305` and `SHA-384`/`SHA-512`/`SHA3-256+` preserve >=128-bit post-quantum security margin.
+- **Lack of crypto-agility:** Hardcoded cipher/curve/algorithm names scattered across business logic, unversioned ciphertext/token envelopes (cannot rotate algorithms without breaking decryption), or fixed key/signature buffer sizes incompatible with larger PQC keys/signatures.
+- **Severity calibration:** Always classify PQC readiness / crypto-agility findings as `finding_kind: "hardening_note"` (`low` for Shor-vulnerable asymmetric / HNDL exposure, `info` for Grover-weakened AES-128)—never inflate PQC readiness into `high`/`critical` vulnerabilities unless the primitive is classically broken today (e.g., 512-bit RSA, MD5, 3DES).
+
 ---
 
 ## Defense-in-Depth Hardening Notes (`finding_kind: "hardening_note"`)

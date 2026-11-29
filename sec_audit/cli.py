@@ -11,6 +11,11 @@ from sec_audit.blackboard import AuditBlackboard
 from sec_audit.file_grouping import build_semantic_file_groups
 from sec_audit.git_diff import compute_diff_scope, evaluate_policy_gate
 from sec_audit.mcp_server import run_mcp_server
+from sec_audit.pqc_cbom import (
+    export_pqc_readiness_markdown,
+    generate_cyclonedx_cbom,
+    scan_pqc_readiness,
+)
 from sec_audit.patch_verifier import verify_remediation_bundle
 from sec_audit.pr_review import export_pr_review
 from sec_audit.reachability import RepoCallGraphIndex
@@ -321,6 +326,30 @@ def cmd_register_worker(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pqc_check(args: argparse.Namespace) -> int:
+    target = Path(args.target_dir).resolve()
+    if not target.exists() or not target.is_dir():
+        print(f"Error: target directory does not exist: {target}", file=sys.stderr)
+        return 2
+    report = scan_pqc_readiness(
+        target,
+        enable_cbomkit=not args.no_cbomkit,
+        include_tests=args.include_tests,
+    )
+    outputs: dict[str, str] = {}
+    if args.out:
+        out_dir = Path(args.out).resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        cbom_path = generate_cyclonedx_cbom(target, out_dir / "cbom.cdx.json", pqc_report=report)
+        md_path = export_pqc_readiness_markdown(report, out_dir / "pqc_readiness.md")
+        outputs = {"cbom_cyclonedx": str(cbom_path), "pqc_readiness_markdown": str(md_path)}
+    payload = {k: v for k, v in report.items() if k != "cbomkit_components"}
+    if outputs:
+        payload["outputs"] = outputs
+    print(json.dumps(payload, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python3 -m sec_audit",
@@ -500,6 +529,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrk.add_argument("--model", default="", help="Optional model identifier for audit trail")
     p_wrk.add_argument("--list", dest="list_workers", action="store_true", help="List registered workers for the run")
     p_wrk.set_defaults(func=cmd_register_worker)
+
+    p_pqc = sub.add_parser("pqc-check", parents=[common], help="Scan a repository for Post-Quantum Cryptography (PQC) readiness and generate a CycloneDX 1.6 CBOM")
+    p_pqc.add_argument("target_dir", help="Local repository root directory")
+    p_pqc.add_argument("--out", default=None, help="Optional output directory to write cbom.cdx.json and pqc_readiness.md")
+    p_pqc.add_argument("--no-cbomkit", action="store_true", help="Skip optional local cbomkit-theia CLI auto-detection")
+    p_pqc.add_argument("--include-tests", action="store_true", help="Include test and fixture directories in PQC scan")
+    p_pqc.set_defaults(func=cmd_pqc_check)
 
     return parser
 

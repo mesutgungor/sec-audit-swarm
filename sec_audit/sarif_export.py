@@ -10,6 +10,11 @@ from typing import Any
 from sec_audit import __version__
 from sec_audit.blackboard import AuditBlackboard
 from sec_audit.compliance_threat_model import build_threat_model_and_compliance_markdown
+from sec_audit.pqc_cbom import (
+    export_pqc_readiness_markdown,
+    generate_cyclonedx_cbom,
+    scan_pqc_readiness,
+)
 from sec_audit.run_validator import validate_audit_run
 from sec_audit.sbom_supply_chain import generate_cyclonedx_sbom
 
@@ -410,6 +415,12 @@ def export_all(board: AuditBlackboard, run_id: str, output_dir: str | Path) -> d
     )
     generate_cyclonedx_sbom(summary["run"]["target_dir"], sbom_path)
 
+    cbom_path = out / "cbom.cdx.json"
+    pqc_md_path = out / "pqc_readiness.md"
+    pqc_report = scan_pqc_readiness(summary["run"]["target_dir"], enable_cbomkit=True)
+    generate_cyclonedx_cbom(summary["run"]["target_dir"], cbom_path, pqc_report=pqc_report)
+    export_pqc_readiness_markdown(pqc_report, pqc_md_path)
+
     return {
         "sarif": str(sarif_path),
         "markdown": str(md_path),
@@ -420,4 +431,6 @@ def export_all(board: AuditBlackboard, run_id: str, output_dir: str | Path) -> d
         "semgrep_rules": str(semgrep_path),
         "threat_model_compliance": str(tm_path),
         "sbom_cyclonedx": str(sbom_path),
+        "cbom_cyclonedx": str(cbom_path),
+        "pqc_readiness_markdown": str(pqc_md_path),
     }

@@ -30,6 +30,7 @@ from sec_audit.polyglot_sast import (
     run_ruff_sast,
     run_shellcheck,
 )
+from sec_audit.pqc_cbom import run_pqc_preflight
 from sec_audit.reachability import RepoCallGraphIndex
 from sec_audit.rule_router import apply_policy_to_finding, load_repo_policy, run_custom_repo_rules
 from sec_audit.sbom_supply_chain import run_supply_chain_preflight
@@ -1424,11 +1425,12 @@ def run_static_preflight(
         for item in raw_findings:
             _submit_candidate({"author_worker": "static-preflight", **item})
 
-    # Always run lightweight built-in CI/CD, OpenAPI/Schema, Supply-Chain, and Custom Repo Policy checks
+    # Always run lightweight built-in CI/CD, OpenAPI/Schema, Supply-Chain, PQC/CBOM, and Custom Repo Policy checks
     for builtin_name, builtin_runner in (
         ("cicd_sast", lambda: run_cicd_sast(root, lines_by_rel)),
         ("api_schema_sast", lambda: run_api_schema_sast(lines_by_rel, result.routes_found)),
         ("supply_chain", lambda: run_supply_chain_preflight(lines_by_rel)),
+        ("pqc_cbom", lambda: run_pqc_preflight(root, lines_by_rel)),
         ("custom_repo_rules", lambda: run_custom_repo_rules(root, lines_by_rel, repo_policy)),
     ):
         if builtin_name in repo_policy.disabled_scanners:

@@ -43,7 +43,8 @@ sequenceDiagram
 
 ## Key Capabilities
 
-- **Deterministic Polyglot Preflight (Offline):** Orchestrates built-in Python AST / Dockerfile / Compose / Secret analyzers alongside local `semgrep` (**33** baseline rules + **132** vendored AI/MCP best-practice rules), `bandit`, `ruff`, `gosec`, `cppcheck`, `shellcheck`, `gitleaks`, `trivy` (IaC + SCA), `checkov`, `osv-scanner`, and `zizmor`.
+- **Deterministic Polyglot Preflight (Offline):** Orchestrates built-in Python AST / Dockerfile / Compose / Secret / **PQC Readiness** analyzers alongside local `semgrep` (**33** baseline + **5** PQC + **132** vendored AI/MCP rules), `bandit`, `ruff`, `gosec`, `cppcheck`, `shellcheck`, `gitleaks`, `trivy` (IaC + SCA), `checkov`, `osv-scanner`, `zizmor`, and optional `cbomkit-theia`.
+- **Post-Quantum Cryptography (PQC) Readiness & CycloneDX 1.6 CBOM:** Inventories Shor-vulnerable asymmetric crypto (RSA, ECDSA/ECDH, Ed25519/X25519, DSA/DH, JWT `RS*`/`ES*`/`EdDSA`, classical TLS/SSH KEX), Grover-weakened symmetric ciphers (`AES-128`, `3DES`), and NIST PQC primitives (**ML-KEM / FIPS 203**, **ML-DSA / FIPS 204**, **SLH-DSA / FIPS 205**, hybrid `X25519MLKEM768`), exporting `cbom.cdx.json` and `pqc_readiness.md`.
 - **AI, LLM & MCP Server Security Scanner:** Dedicated AST and config checks for MCP tool command injection, SSRF, path traversal, tool poisoning, unpinned `npx`/`uvx`, plaintext `mcp.json` secrets, wildcard `autoApprove`, unsafe ML deserialization (`torch.load`), and hidden Unicode directives.
 - **SCA Static Call-Graph Reachability:** Classifies dependency CVEs as `reachable_direct`, `imported_only`, or `transitive_or_unused` across Python, JS/TS, and Go.
 - **Semantic File Grouping & Coverage Ledger:** Groups coupled files into token-bounded domain bundles (`G-XXX`) and tracks per-unit audit completion (`audited`, `not_applicable`, `pending`, `stale_needs_revalidation`) with SHA-256 additive `--resume-from` support.
@@ -52,8 +53,8 @@ sequenceDiagram
 - **Diff-Anchored GitHub & GitLab PR Reviews:** Parses `git diff --unified=0` hunks, verifies disk line bounds, auto-corrects minor line drift, and exports ready-to-post `github_pr_review.json`, `gitlab_mr_review.json`, and `pr_review_comment.md`.
 - **Rule-Routing Debugger & Per-Repo Policy:** `.sec-audit-rules.json` supports custom regex rules, scanner disables, path exclusions, and severity overrides; `rules-check <target> <file>` explains exactly which scanners and rules apply to any file.
 - **Closed-Loop Non-Destructive Remediation:** Generates unified `.diff` patches + defensive regression unit tests and verifies them inside ephemeral temporary Git worktrees without ever modifying the target repository.
-- **Audit-Grade Exports:** Emits `report.sarif` (SARIF 2.1.0), `report.md`, `NEEDS-VALIDATION.md`, `findings.json`, `coverage-ledger.json`, `validation_report.json`, `custom_semgrep_rules.yml`, `threat_model_and_compliance.md` (Mermaid trust-boundary diagram + 6-framework compliance matrix), and `sbom.cdx.json` (CycloneDX SBOM).
-- **Zero-Dependency Stdio MCP Server:** Exposes 10 defensive tools over JSON-RPC 2.0 (`sec-audit-swarm mcp-server`) for Antigravity, Claude Code, Cursor, VS Code, or any MCP client.
+- **Audit-Grade Exports:** Emits `report.sarif` (SARIF 2.1.0), `report.md`, `NEEDS-VALIDATION.md`, `findings.json`, `coverage-ledger.json`, `validation_report.json`, `custom_semgrep_rules.yml`, `threat_model_and_compliance.md` (Mermaid trust-boundary diagram + 6-framework compliance matrix), `sbom.cdx.json` (CycloneDX SBOM), `cbom.cdx.json` (CycloneDX 1.6 CBOM), and `pqc_readiness.md`.
+- **Zero-Dependency Stdio MCP Server:** Exposes 11 defensive tools over JSON-RPC 2.0 (`sec-audit-swarm mcp-server`) for Antigravity, Claude Code, Cursor, VS Code, or any MCP client.
 
 ---
 
@@ -102,7 +103,10 @@ sec-audit-swarm verify-finding F-001 --db audit_state/blackboard.db \
 sec-audit-swarm validate-run --db audit_state/blackboard.db
 sec-audit-swarm export --db audit_state/blackboard.db --out audit_state
 
-# 6. Export diff-anchored GitHub/GitLab PR review & evaluate CI policy gate
+# 6. Run standalone PQC readiness & CycloneDX 1.6 CBOM check
+sec-audit-swarm pqc-check /path/to/repo --out audit_state
+
+# 7. Export diff-anchored GitHub/GitLab PR review & evaluate CI policy gate
 sec-audit-swarm pr-review --db audit_state/blackboard.db --base-ref main --out audit_state
 sec-audit-swarm gate --db audit_state/blackboard.db --fail-on critical,high
 ```
@@ -130,7 +134,7 @@ Add `sec-audit-swarm` to your MCP client configuration:
   }
 }
 ```
-Exposed MCP tools: `sec_audit_scan`, `sec_audit_rules_check`, `sec_audit_group_files`, `sec_audit_reachability`, `sec_audit_list_findings`, `sec_audit_coverage_ledger`, `sec_audit_validate_run`, `sec_audit_pr_review`, `sec_audit_export`, and `sec_audit_gate`.
+Exposed MCP tools: `sec_audit_scan`, `sec_audit_pqc_check`, `sec_audit_rules_check`, `sec_audit_group_files`, `sec_audit_reachability`, `sec_audit_list_findings`, `sec_audit_coverage_ledger`, `sec_audit_validate_run`, `sec_audit_pr_review`, `sec_audit_export`, and `sec_audit_gate`.
 
 ### 4. Incremental PR Mode, Additive Resume & Repo Policy
 - **Git-diff PR scoping:** `sec-audit-swarm init /path/to/repo --since main`
