@@ -2194,6 +2194,103 @@ class TestPreflightAndExport(unittest.TestCase):
             self.assertIn("taint_injection_ssrf.yml", skip_ios)
             self.assertIn("mcp_agentic_rugpull.yml", skip_ios)
 
+    def test_opengrep_taint_intrafile_engine_selection_and_trace(self) -> None:
+        import os
+        import stat
+        from unittest import mock
+        from sec_audit.rule_router import inspect_file_rules
+        from sec_audit.static_preflight import _run_semgrep
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "intrafile_repo"
+            repo.mkdir()
+            (repo / "app.py").write_text(
+                "def get_uid(request):\n"
+                "    return request.args.get('id')\n"
+                "def run_query(cur, q):\n"
+                "    cur.execute(q)\n"
+                "def handler(request, cur):\n"
+                "    uid = get_uid(request)\n"
+                "    run_query(cur, f'SELECT * FROM users WHERE id={uid}')\n",
+                encoding="utf-8",
+            )
+
+            # Create a realistic executable mock `opengrep` binary on a temporary PATH
+            bin_dir = tmp_path / "fake_bin"
+            bin_dir.mkdir()
+            argv_log = tmp_path / "opengrep_argv.json"
+            fake_og = bin_dir / "opengrep"
+            fake_og.write_text(
+                f"#!{sys.executable}\n"
+                "import json, os, sys\n"
+                f"open({str(argv_log)!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
+                "if os.environ.get('FAIL_INTRAFILE') == '1' and '--taint-intrafile' in sys.argv:\n"
+                "    sys.stderr.write('error: unrecognized option --taint-intrafile\\n')\n"
+                "    sys.exit(2)\n"
+                "target = sys.argv[-1]\n"
+                "out = {\n"
+                "  'results': [{\n"
+                "    'check_id': 'sec_audit.rules.advanced.adv-py-taint-sqli-web',\n"
+                "    'path': os.path.join(target, 'app.py'),\n"
+                "    'start': {'line': 4, 'col': 5},\n"
+                "    'end': {'line': 4, 'col': 19},\n"
+                "    'extra': {\n"
+                "      'message': 'Cross-function SQLi taint flow',\n"
+                "      'severity': 'ERROR',\n"
+                "      'metadata': {'cwe': 'CWE-89', 'owasp': 'A03:2021-Injection', 'category': 'injection'},\n"
+                "      'dataflow_trace': {\n"
+                "        'taint_source': ['CliLoc', [{'start': {'line': 2}}, 'request.args.get']],\n"
+                "        'intermediate_vars': [{'location': {'start': {'line': 6}}, 'content': 'uid'}],\n"
+                "        'taint_sink': ['CliLoc', [{'start': {'line': 4}}, 'cur.execute(q)']],\n"
+                "      },\n"
+                "    },\n"
+                "  }]\n"
+                "}\n"
+                "print(json.dumps(out))\n",
+                encoding="utf-8",
+            )
+            fake_og.chmod(fake_og.stat().st_mode | stat.S_IXUSR)
+
+            lines_by_rel = {"app.py": (repo / "app.py").read_text(encoding="utf-8").splitlines()}
+            patched_path = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+
+            with mock.patch.dict(os.environ, {"PATH": patched_path}):
+                # 1. auto mode prefers opengrep and passes `scan --taint-intrafile`
+                findings, meta = _run_semgrep(repo, lines_by_rel, sast_engine="auto", taint_intrafile=True)
+                self.assertEqual(meta["status"], "ok")
+                self.assertEqual(meta["engine"], "opengrep")
+                self.assertTrue(meta["taint_intrafile"])
+                argv = json.loads(argv_log.read_text(encoding="utf-8"))
+                self.assertEqual(argv[0], "scan")
+                self.assertIn("--taint-intrafile", argv)
+                self.assertNotIn("--metrics=off", argv)
+                self.assertEqual(len(findings), 1)
+                self.assertEqual(findings[0]["author_worker"], "preflight-opengrep")
+                self.assertIn("Intrafile taint trace: source L2 -> uid (L6) -> sink L4", findings[0]["analysis"])
+
+                # 2. --no-taint-intrafile omits --taint-intrafile
+                _, meta_no_intra = _run_semgrep(repo, lines_by_rel, sast_engine="opengrep", taint_intrafile=False)
+                self.assertEqual(meta_no_intra["engine"], "opengrep")
+                self.assertFalse(meta_no_intra["taint_intrafile"])
+                argv2 = json.loads(argv_log.read_text(encoding="utf-8"))
+                self.assertNotIn("--taint-intrafile", argv2)
+
+                # 3. Graceful retry if an older opengrep build rejects --taint-intrafile
+                with mock.patch.dict(os.environ, {"FAIL_INTRAFILE": "1"}):
+                    f_fb, meta_fb = _run_semgrep(repo, lines_by_rel, sast_engine="opengrep", taint_intrafile=True)
+                    self.assertEqual(meta_fb["status"], "ok")
+                    self.assertEqual(meta_fb["engine"], "opengrep")
+                    self.assertFalse(meta_fb["taint_intrafile"])
+                    self.assertEqual(len(f_fb), 1)
+
+                # 4. rules-check detects opengrep as the active pattern/taint SAST binary
+                rc = inspect_file_rules(repo, "app.py")
+                sg_entry = next(s for s in rc["scanners"] if s["scanner"] == "semgrep")
+                self.assertIn("OpenGrep (--taint-intrafile)", sg_entry["reason"])
+                self.assertEqual(sg_entry["binary"], "opengrep")
+                self.assertTrue(sg_entry["binary_available"])
+
 
 if __name__ == "__main__":
     unittest.main()

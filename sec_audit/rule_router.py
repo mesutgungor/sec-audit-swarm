@@ -650,8 +650,12 @@ def inspect_file_rules(target_dir: str | Path, file_path: str) -> dict[str, Any]
         _scanner_entry(
             "semgrep",
             True,
-            f"Offline Semgrep baseline + vendored AI/MCP rules for language `{lang}`",
-            binary="semgrep",
+            (
+                f"Offline OpenGrep (--taint-intrafile) with bundled Semgrep-compatible rules for language `{lang}`"
+                if shutil.which("opengrep")
+                else f"Offline Semgrep baseline + advanced + PQC + AI/MCP rules for language `{lang}`"
+            ),
+            binary="opengrep" if shutil.which("opengrep") else "semgrep",
         ),
         _scanner_entry(
             "gosec",

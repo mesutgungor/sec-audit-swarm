@@ -872,40 +872,128 @@ def _select_semgrep_configs(
     return selected, skipped
 
 
+def _resolve_grep_sast_engine(sast_engine: str = "auto") -> tuple[str | None, str | None]:
+    """Resolve OpenGrep (preferred for LGPL-2.1 + --taint-intrafile) or Semgrep on PATH."""
+    mode = (sast_engine or "auto").lower().strip()
+    if mode not in {"auto", "opengrep", "semgrep"}:
+        raise ValueError(f"Invalid sast_engine '{sast_engine}'. Expected 'auto', 'opengrep', or 'semgrep'.")
+    if mode in {"auto", "opengrep"}:
+        og = shutil.which("opengrep")
+        if og:
+            return "opengrep", og
+        if mode == "opengrep":
+            return None, None
+    if mode in {"auto", "semgrep"}:
+        sg = shutil.which("semgrep")
+        if sg:
+            return "semgrep", sg
+    return None, None
+
+
+def _extract_trace_line(node: Any) -> int | None:
+    if isinstance(node, dict):
+        if isinstance(node.get("start"), dict) and "line" in node["start"]:
+            return int(node["start"]["line"])
+        if isinstance(node.get("location"), dict):
+            return _extract_trace_line(node["location"])
+    if isinstance(node, list):
+        for elem in node:
+            ln = _extract_trace_line(elem)
+            if ln is not None:
+                return ln
+    return None
+
+
+def _format_dataflow_trace(extra: dict[str, Any]) -> str:
+    """Format OpenGrep/Semgrep intrafile taint dataflow_trace into a compact 1-line summary."""
+    trace = extra.get("dataflow_trace")
+    if not isinstance(trace, dict):
+        return ""
+    parts: list[str] = []
+    src_line = _extract_trace_line(trace.get("taint_source"))
+    if src_line is not None:
+        parts.append(f"source L{src_line}")
+    inter = trace.get("intermediate_vars")
+    if isinstance(inter, list):
+        for var in inter[:4]:
+            if isinstance(var, dict):
+                vname = str(var.get("content") or "").strip()
+                vline = _extract_trace_line(var)
+                if vname and vline is not None:
+                    parts.append(f"{vname} (L{vline})")
+                elif vline is not None:
+                    parts.append(f"L{vline}")
+    sink_line = _extract_trace_line(trace.get("taint_sink"))
+    if sink_line is not None:
+        parts.append(f"sink L{sink_line}")
+    if not parts:
+        return ""
+    return f" [Intrafile taint trace: {' -> '.join(parts)}]"
+
+
 def _run_semgrep(
     root: Path,
     lines_by_rel: dict[str, list[str]],
     configs: list[str] | None = None,
     repo_caps: dict[str, bool] | None = None,
+    sast_engine: str = "auto",
+    taint_intrafile: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    binary = shutil.which("semgrep")
-    if not binary:
-        return [], {"status": "skipped", "reason": "semgrep binary not found on PATH"}
+    engine, binary = _resolve_grep_sast_engine(sast_engine)
+    if not engine or not binary:
+        wanted = sast_engine if sast_engine in {"opengrep", "semgrep"} else "opengrep/semgrep"
+        return [], {"status": "skipped", "reason": f"{wanted} binary not found on PATH"}
 
     effective_configs = list(configs) if configs else []
     skipped_configs: dict[str, str] = {}
     if not effective_configs:
         effective_configs, skipped_configs = _select_semgrep_configs(repo_caps)
         if not effective_configs:
-            return [], {"status": "skipped", "reason": "no Semgrep rule config available"}
+            return [], {"status": "skipped", "reason": "no Semgrep/OpenGrep rule config available"}
 
-    cmd = [binary, "--metrics=off", "--quiet", "--json", "--no-git-ignore", "--exclude", "*.min.js", "--exclude", "*.min.css"]
-    for ignored in sorted(IGNORED_DIRS):
-        cmd.extend(["--exclude", ignored])
-    for cfg in effective_configs:
-        cmd.extend(["--config", cfg])
-    cmd.append(str(root))
+    def _build_cmd(use_intrafile: bool) -> list[str]:
+        if engine == "opengrep":
+            cmd = [binary, "scan"]
+            if use_intrafile:
+                cmd.append("--taint-intrafile")
+            cmd.extend(["--quiet", "--json", "--no-git-ignore", "--exclude", "*.min.js", "--exclude", "*.min.css"])
+        else:
+            cmd = [binary, "--metrics=off", "--quiet", "--json", "--no-git-ignore", "--exclude", "*.min.js", "--exclude", "*.min.css"]
+        for ignored in sorted(IGNORED_DIRS):
+            cmd.extend(["--exclude", ignored])
+        for cfg in effective_configs:
+            cmd.extend(["--config", cfg])
+        cmd.append(str(root))
+        return cmd
 
+    intrafile_active = engine == "opengrep" and bool(taint_intrafile)
     proc = subprocess.run(
-        cmd,
+        _build_cmd(intrafile_active),
         capture_output=True,
         text=True,
         timeout=180,
         check=False,
     )
+    # Graceful fallback if an older OpenGrep binary doesn't recognize --taint-intrafile
+    if (
+        intrafile_active
+        and proc.returncode not in (0, 1)
+        and any(tok in (proc.stderr or "").lower() for tok in ("taint-intrafile", "unrecognized", "unknown option"))
+    ):
+        intrafile_active = False
+        proc = subprocess.run(
+            _build_cmd(False),
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+
     if proc.returncode not in (0, 1) or not proc.stdout.strip():
         return [], {
             "status": "error",
+            "engine": engine,
+            "taint_intrafile": intrafile_active,
             "returncode": proc.returncode,
             "error": (proc.stderr or proc.stdout).strip()[:400],
         }
@@ -913,7 +1001,10 @@ def _run_semgrep(
     try:
         payload = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
-        return [], {"status": "error", "error": f"invalid JSON from semgrep: {exc}"}
+        return [], {"status": "error", "engine": engine, "error": f"invalid JSON from {engine}: {exc}"}
+
+    engine_label = "OpenGrep" if engine == "opengrep" else "Semgrep"
+    author_worker = "preflight-opengrep" if engine == "opengrep" else "preflight-semgrep"
 
     parsed: list[dict[str, Any]] = []
     for item in payload.get("results", []):
@@ -929,37 +1020,42 @@ def _run_semgrep(
             raw_lines = str(extra.get("lines", "")).strip()
             snippet = "" if raw_lines.lower() == "requires login" else raw_lines
 
-        check_id = str(item.get("check_id", "semgrep-rule"))
+        check_id = str(item.get("check_id", f"{engine}-rule"))
         short_rule = check_id.rsplit(".", 1)[-1]
         msg = str(extra.get("message", short_rule)).strip()
         cwe = _normalize_cwe(meta.get("cwe"), default="CWE-703")
         owasp = _normalize_str_meta(meta.get("owasp"))
-        category = _normalize_str_meta(meta.get("category")) or "semgrep-sast"
+        category = _normalize_str_meta(meta.get("category")) or f"{engine}-sast"
         sev = SEMGREP_SEVERITY_MAP.get(str(extra.get("severity", "WARNING")).upper(), "medium")
         remediation = (
             _normalize_str_meta(meta.get("remediation"))
-            or f"Review and remediate the static pattern flagged by Semgrep rule `{short_rule}`."
+            or f"Review and remediate the static pattern flagged by {engine_label} rule `{short_rule}`."
         )
+        trace_note = _format_dataflow_trace(extra)
+        finding_kind = "hardening_note" if category == "pqc-readiness" else "vulnerability"
 
         parsed.append(
             {
-                "title": f"Semgrep ({short_rule}): {msg[:100]}",
+                "title": f"{engine_label} ({short_rule}): {msg[:100]}",
                 "category": category,
                 "cwe_id": cwe,
                 "owasp_ref": owasp,
                 "severity": sev,
+                "finding_kind": finding_kind,
                 "file_path": rel,
                 "start_line": start_line,
                 "end_line": end_line,
                 "evidence_snippet": snippet or f"{rel}:{start_line}",
-                "analysis": f"Flagged statically by Semgrep rule `{check_id}`: {msg}",
+                "analysis": f"Flagged statically by {engine_label} rule `{check_id}`: {msg}{trace_note}",
                 "remediation": remediation,
-                "author_worker": "preflight-semgrep",
+                "author_worker": author_worker,
             }
         )
 
     return parsed, {
         "status": "ok",
+        "engine": engine,
+        "taint_intrafile": intrafile_active,
         "binary": binary,
         "configs": effective_configs,
         "selected_configs": [Path(c).name for c in effective_configs],
@@ -1482,6 +1578,8 @@ def run_static_preflight(
     enable_iac_scanners: bool = True,
     enable_sca_scanners: bool = True,
     semgrep_configs: list[str] | None = None,
+    sast_engine: str = "auto",
+    taint_intrafile: bool = True,
     since_ref: str | None = None,
     resume_from: str | None = None,
 ) -> PreflightResult:
@@ -1675,7 +1773,17 @@ def run_static_preflight(
             ),
             ("bandit", lambda: _run_bandit(root, lines_by_rel, has_python)),
             ("ruff", lambda: run_ruff_sast(root, lines_by_rel, files_by_lang, IGNORED_DIRS)),
-            ("semgrep", lambda: _run_semgrep(root, lines_by_rel, semgrep_configs, repo_caps=repo_caps)),
+            (
+                "semgrep",
+                lambda: _run_semgrep(
+                    root,
+                    lines_by_rel,
+                    semgrep_configs,
+                    repo_caps=repo_caps,
+                    sast_engine=sast_engine,
+                    taint_intrafile=taint_intrafile,
+                ),
+            ),
             ("gosec", lambda: run_gosec(root, lines_by_rel, files_by_lang, IGNORED_DIRS)),
             ("cppcheck", lambda: run_cppcheck(root, lines_by_rel, files_by_lang, IGNORED_DIRS)),
             ("shellcheck", lambda: run_shellcheck(root, lines_by_rel, files_by_lang, IGNORED_DIRS)),
@@ -1723,7 +1831,9 @@ def run_static_preflight(
             result.external_scanners["osv_sca"] = {"status": "disabled"}
 
         for scanner_name, runner in scanners:
-            if scanner_name.lower() in repo_policy.disabled_scanners:
+            if scanner_name.lower() in repo_policy.disabled_scanners or (
+                scanner_name == "semgrep" and "opengrep" in repo_policy.disabled_scanners and sast_engine == "opengrep"
+            ):
                 result.external_scanners[scanner_name] = {"status": "disabled_by_policy"}
                 continue
             scanner_findings, scanner_meta = runner()

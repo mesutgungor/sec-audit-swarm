@@ -61,6 +61,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         enable_iac_scanners=not args.no_iac_scanners,
         enable_sca_scanners=not args.no_sca_scanners,
         semgrep_configs=args.semgrep_config or None,
+        sast_engine=args.sast_engine,
+        taint_intrafile=not args.no_taint_intrafile,
         since_ref=args.since,
         resume_from=args.resume_from,
     )
@@ -455,7 +457,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--semgrep-config",
         action="append",
         default=[],
-        help="Additional/custom Semgrep config path or ruleset (repeatable; defaults to bundled offline baseline)",
+        help="Additional/custom OpenGrep/Semgrep config path or ruleset (repeatable; defaults to repo-aware bundled offline rules)",
+    )
+    p_init.add_argument(
+        "--sast-engine",
+        default="auto",
+        choices=["auto", "opengrep", "semgrep"],
+        help="Pattern/taint SAST engine: auto prefers opengrep (with --taint-intrafile) and falls back to semgrep (default: auto)",
+    )
+    p_init.add_argument(
+        "--no-taint-intrafile",
+        action="store_true",
+        help="Disable OpenGrep --taint-intrafile cross-function taint analysis",
     )
     p_init.add_argument(
         "--since",
